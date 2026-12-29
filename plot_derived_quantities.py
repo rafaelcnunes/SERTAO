@@ -1,5 +1,4 @@
-import numpy as np
-from getdist import MCSamples, loadMCSamples, plots
+from getdist import loadMCSamples, plots
 import matplotlib.pyplot as plt
 
 # ================================================================
@@ -10,11 +9,12 @@ CHAIN_ROOTS = ['chains/LCDM']
 COLORS  = ['royalblue', 'tomato', 'green', 'orange']
 LABELS  = ['LCDM']
 
-IGNORE_ROWS = 0.3   # burn-in fraction to discard
+IGNORE_ROWS = 0     # nested sampling has no burn-in
 
 # ================================================================
 # Parameters to plot
 # ================================================================
+# sigma8 is only plotted for the chains in which it was sampled
 PLOT_PARAMS = ['hundredh', 'omegacdm100', 'omegab100', 'Omegam', 'sigma8']
 
 PARAM_LABELS = {
@@ -58,12 +58,11 @@ for root in CHAIN_ROOTS:
     _add(omegab100,   'omegab100',   PARAM_LABELS['omegab100'])
     _add(Omega_m,     'Omegam',      PARAM_LABELS['Omegam'])
 
-    # sigma8: sampled → already in chains; not sampled → add as fixed derived
-    if 'sigma8' not in pnames:
-        samp.addDerived(np.full(len(H0), 0.8101),
-                        name='sigma8', label=PARAM_LABELS['sigma8'])
-
     all_samples.append(samp)
+
+# Keep what exists in at least one chain (a constant has no density to plot)
+available   = {p.name for s in all_samples for p in s.getParamNames().names}
+PLOT_PARAMS = [p for p in PLOT_PARAMS if p in available]
 
 # ================================================================
 # Triangle plot
@@ -77,11 +76,11 @@ g.settings.axes_fontsize   = 11
 g.triangle_plot(
     all_samples,
     params      = PLOT_PARAMS,
-    colors      = COLORS[:len(all_samples)],
+    contour_colors = COLORS[:len(all_samples)],
     legend_labels=LABELS[:len(all_samples)],
     legend_loc  = 'upper right',
     filled      = True,
-    line_args   = [{'lw': 1.5} for _ in all_samples],
+    line_args   = [{'lw': 1.5, 'color': c} for c in COLORS[:len(all_samples)]],
 )
 
 plt.savefig('triangle_plot.pdf', bbox_inches='tight', dpi=150)

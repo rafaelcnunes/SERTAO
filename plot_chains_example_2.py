@@ -2,14 +2,11 @@ import numpy as np
 import matplotlib.pyplot as plt
 from getdist import loadMCSamples, plots
 
-def load_samples_with_omegam(path, ignore_rows=0.3):
+def load_samples_with_omegam(path):
     """
     Carrega chains do GetDist e adiciona Omega_m derivado.
     """
-    samples = loadMCSamples(
-        path,
-        settings={'ignore_rows': ignore_rows}
-    )
+    samples = loadMCSamples(path)
 
     p = samples.getParams()
     Omega_m = p.Omega_cdm + p.Omega_b
@@ -24,31 +21,24 @@ def load_samples_with_omegam(path, ignore_rows=0.3):
 
 
 # ============================================================
-# Exemplo de como carregar cadeias
+# Cadeias a carregar: legenda -> raiz dos arquivos
+#
+# Estas são geradas por configs/examples/, por exemplo:
+#   mpirun -np 4 python run.py configs/examples/bao_desi.yaml
 # ============================================================
 
-# LCDM — PPS
-samples_PPS = load_samples_with_omegam(
-    'chains/LCDM_PPS/LCDM'
-)
+CHAINS = {
+    r'PP&SH0ES + BAO + BBN': 'chains/LCDM_pantheon_plus_shoes',
+    r'BAO + BBN':            'chains/LCDM_bao_desi',
+    r'CMB + BAO':            'chains/LCDM_cmb',
+}
+COLORS = ['green', 'black', 'blue']
 
-# LCDM — BAO
-samples_BAO = load_samples_with_omegam(
-    'chains/LCDM_BAO/LCDM_BAO'
-)
-
-# LCDM — CMB
-samples_CMB = load_samples_with_omegam(
-    'chains/LCDM_CMB/LCDM_CMB'
-)
-
-# LCDM — PPS + BAO
-samples_PPS_BAO = load_samples_with_omegam(
-    'chains/LCDM_PPS_BAO/LCDM_PPS_BAO'
-)
+samples = {label: load_samples_with_omegam(root)
+           for label, root in CHAINS.items()}
 
 # ============================================================
-# Parâmetros a plotar
+# Parâmetros a plotar (M_B só existe nas cadeias com Pantheon+)
 # ============================================================
 
 params_to_plot = [
@@ -67,7 +57,7 @@ g = plots.get_subplot_plotter()
 g.settings.alpha_filled_add = 0.5
 g.settings.title_limit_fontsize = 14
 g.settings.figure_legend_frame = False
-g.settings.legend_fontsize = 19
+g.settings.legend_fontsize = 14
 g.settings.axes_labelsize = 16
 
 
@@ -76,23 +66,11 @@ g.settings.axes_labelsize = 16
 # ============================================================
 
 g.triangle_plot(
-    [
-        samples_PPS,
-        samples_BAO,
-        samples_CMB,
-    ],
+    list(samples.values()),
     params_to_plot,
-    colors=[
-        'green',
-        'black',
-        'blue',
-    ],
+    contour_colors=COLORS,      # 1D e 2D ('colors' só pinta os contornos)
     filled=True,
-    legend_labels=[
-        r'PP&SHOES: $\Lambda$CDM',
-        r'BAO: $\Lambda$CDM',
-        r'CMB: $\Lambda$CDM',
-    ],
+    legend_labels=list(samples),
     legend_loc='upper right'
 )
 
@@ -101,22 +79,18 @@ g.triangle_plot(
 # Estatísticas
 # ============================================================
 
-loglike = samples_PPS_eta.loglikes
-chi2_min = 2.0 * np.min(loglike)   # GetDist stores -ln L
+for label, s in samples.items():
+    print(f"\n{label}")
 
-print(r"$\chi^2_{\rm min} =$", chi2_min)
+    # GetDist guarda -ln L
+    print("  chi2_min =", 2.0 * np.min(s.loglikes))
 
-# Gelman–Rubin (somente se houver múltiplas cadeias)
-try:
-    print(
-        "Gelman–Rubin diagnostic =",
-        samples_PPS_eta.getGelmanRubin()
-    )
-except Exception:
-    print("Gelman–Rubin não disponível (cadeia única).")
+    # Gelman–Rubin (R - 1), somente se houver múltiplas cadeias
+    if len(s.chain_offsets) > 2:
+        print("  Gelman–Rubin R-1 =", s.getGelmanRubin())
 
-# Tabela LaTeX (best-fit)
-print(samples_PPS_CMB_eta.getTable(limit=1).tableTex())
+    # Tabela LaTeX, limites de 68%
+    print(s.getTable(limit=1).tableTex())
 
 
 # ============================================================
@@ -124,5 +98,3 @@ print(samples_PPS_CMB_eta.getTable(limit=1).tableTex())
 # ============================================================
 
 plt.show()
-
-
