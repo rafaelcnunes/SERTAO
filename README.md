@@ -55,7 +55,9 @@ params:                            # EVERY parameter of the analysis
   H0:         [40, 90]             # [min, max]: sampled, uniform prior
   Omega_cdm:  [0.10, 0.50]
   Omega_b:    [0.02, 0.08]
-  sum_m:      0.06                 # number: fixed
+  Omega_k:    0.0                  # number: fixed. 0 = flat universe
+  sum_m:      0.06
+  nu_masses:  single               # one massive neutrino
   Neff:       3.044
   M_B:        [-21, -18]           # needed by Pantheon+
 
@@ -70,7 +72,7 @@ compress_sne: true                 # optional
 
 Nothing is assumed silently. A missing or unused parameter, a misspelled entry or datasets that count the same data twice stop the run with a message that says what to change.
 
-Every analysis needs `H0`, `Omega_cdm`, `Omega_b`, `sum_m` (eV) and `Neff`, plus the parameters of the model and of the datasets:
+Every analysis needs `H0`, `Omega_cdm`, `Omega_b`, `Omega_k`, `sum_m` (eV), `nu_masses` and `Neff`, plus the parameters of the model and of the datasets:
 
 | Dataset | Extra parameter | Example in `configs/examples/` |
 |---|---|---|
@@ -85,6 +87,18 @@ Every analysis needs `H0`, `Omega_cdm`, `Omega_b`, `sum_m` (eV) and `Neff`, plus
 | `Pantheon+SHOES` | `M_B` | `pantheon_plus_shoes.yaml` |
 | `Union3` | `Mcal` | `union3.yaml` |
 | `DES_Dovekie` | — | `des_dovekie.yaml` |
+
+Three options work with any model and dataset:
+
+| Option | In `params:` | Example in `configs/examples/` |
+|---|---|---|
+| Curvature | `Omega_k: [-0.3, 0.3]` | `curvature.yaml` |
+| Gaussian prior | `H0: {mean: 73.0, sigma: 1.0}`, with optional `min` and `max` | `gaussian_prior.yaml` |
+| Neutrino masses | `nu_masses:` `single`, `degenerate`, `normal` or `inverted` | `neutrino_ordering.yaml` |
+
+`single` is one massive and two massless neutrinos, `degenerate` three equal masses, and `normal` and `inverted` use the measured mass splittings, which require `sum_m` above 0.059 and 0.099 eV. Truncated priors are normalised, so log Z can be compared between analyses.
+
+> **Files written for an earlier version** need two new lines in `params:`, `Omega_k: 0.0` and `nu_masses: single` (`degenerate` for `LCDM_neutrinos`). They reproduce the previous results.
 
 The complete configuration, with the code version, is saved with the chains as `<name>.config.yaml` and can be run again.
 
@@ -121,12 +135,14 @@ PRIORS = {
 def H_model(z, p):
     Omega_m = p['Omega_cdm'] + p['Omega_b']
     light, light0 = light_species(z, p)      # photons + neutrinos
-    Omega_DE = 1.0 - Omega_m - light0
-    H2 = Omega_m * (1+z)**3 + light + Omega_DE * (1+z)**(3 * (1 + p['w0']))
+    Omega_k  = p.get('Omega_k', 0.0)
+    Omega_DE = 1.0 - Omega_m - Omega_k - light0
+    H2 = (Omega_m * (1+z)**3 + Omega_k * (1+z)**2 + light
+          + Omega_DE * (1+z)**(3 * (1 + p['w0'])))
     return p['H0'] * np.sqrt(np.where(H2 > 0.0, H2, np.nan))
 ```
 
-`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos (one massive species) and is required by BAO, `FS_DESI` and `CMB θ*`: the sound horizon is integrated from H(z), including its early expansion. SERTAO refuses a model without radiation if one of these datasets is used. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
+`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos, with the masses given by `sum_m` and `nu_masses`, and is required by BAO, `FS_DESI` and `CMB θ*`: the sound horizon is integrated from H(z), including its early expansion. SERTAO refuses a model without radiation if one of these datasets is used, and a model that ignores `Omega_k` if it is not zero: the distances are curved by the library, but H(z) is the responsibility of the model. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
 
 Then create `configs/my_model.yaml` with all its parameters and run it:
 
@@ -136,7 +152,7 @@ python run.py configs/my_model.yaml
 
 ### Scalar field
 
-`SERTAO/scalar_field.py` solves the Klein-Gordon equation of a thawing quintessence field with matter, photons and neutrinos. Available potentials: `ExponentialPotential(lam)`, `PowerLawPotential(n, lam)` and `PNGBPotential(f, lam)`, where `lam` = |V'/V| is the initial slope in reduced Planck units.
+`SERTAO/scalar_field.py` solves the Klein-Gordon equation of a thawing quintessence field with matter, photons, neutrinos and curvature. Available potentials: `ExponentialPotential(lam)`, `PowerLawPotential(n, lam)` and `PNGBPotential(f, lam)`, where `lam` = |V'/V| is the initial slope in reduced Planck units.
 
 ```python
 from SERTAO.scalar_field import PNGBPotential, Quintessence
@@ -146,7 +162,7 @@ q = Quintessence(PNGBPotential(f=0.5, lam=0.5),
 q.H(0.5), q.w_phi(0.5), q.Omega_phi(0.5)
 ```
 
-The amplitude of the potential is fixed by flatness, so it is not a free parameter. Steep potentials may have no solution: `Quintessence` raises `ValueError` and the sampler rejects the point (about 17% of the default prior volume of `scalar_field_run`, which is included in log Z).
+The amplitude of the potential is fixed by H(z=0) = H0, so it is not a free parameter. Steep potentials may have no solution: `Quintessence` raises `ValueError` and the sampler rejects the point (about 17% of the default prior volume of `scalar_field_run`, which is included in log Z).
 
 ---
 
@@ -181,7 +197,7 @@ SERTAO/
 ├── test_config.py            # YAML configuration tests
 │
 ├── configs/                  # One YAML per model
-│   └── examples/             # One YAML per dataset
+│   └── examples/             # One YAML per dataset and per option
 │
 ├── theory_models/            # Cosmological models: H(z) and default priors
 │   ├── LCDM.py
@@ -195,10 +211,12 @@ SERTAO/
 │   ├── engine.py
 │   ├── cosmology.py
 │   ├── neutrinos.py
+│   ├── priors.py
 │   ├── MCMC.py
 │   ├── scalar_field.py
 │   └── hybrid_cosmology.py
 │
+├── validation/               # Comparison with DESI DR2 and with Cobaya + CLASS
 ├── likelihoods/              # Likelihood functions 
 ├── data/                     # Observational data files
 └── chains/                   # Output chains (auto-created)
@@ -286,6 +304,16 @@ Expected output:
   Results: 37 passed  0 failed  0 skipped  / 37 total
 =================================================================
 ```
+
+### Validation against published results
+
+```bash
+python validation/desi_dr2.py                  # Table V of arXiv:2503.14738, ~10 min
+python validation/w0wa_grid.py                 # w0waCDM with BAO on a grid, ~15 s
+python validation/compare_cobaya.py PACKAGES   # needs cobaya and classy
+```
+
+See [validation/README.md](validation/README.md) for the results.
 
 ---
 

@@ -920,6 +920,26 @@ def test_pantheon_covariance_has_the_order_of_the_table():
     assert t["zHD"].min() > 0.001 and t["IS_CALIBRATOR"].sum() == 77
 
 
+def test_desi_dr2_w0wa_posterior_matches_published():
+    """
+    BAO alone in w0waCDM, on a grid, against Table V of arXiv:2503.14738:
+    Omega_m = 0.352 (+0.041 -0.018), w0 = -0.48 (+0.35 -0.17), wa < -1.34.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "validation"))
+    import w0wa_grid
+    from SERTAO.neutrinos import light_species
+    from theory_models import w0waCDM
+    p = dict(H0=w0wa_grid.H0, Omega_cdm=0.25, Omega_b=0.05, w0=-0.5, wa=-1.2)
+    z = np.array([0.0, 0.3, 1.0, 2.33])
+    assert np.allclose(w0wa_grid.E(z, *light_species(z, p), 0.30, -0.5, -1.2),
+                       w0waCDM.H_model(z, p) / p["H0"], rtol=1e-12)
+
+    r = w0wa_grid.grid()
+    assert abs(r["Omega_m"][0] - 0.352) < 0.1 * 0.030, r
+    assert abs(r["w0"][0] + 0.48) < 0.1 * 0.26, r
+    assert abs(r["wa"][2] + 1.34) < 0.1 * 0.95, r
+
+
 def test_likelihoods_match_cobaya():
     """
     chi2 of Cobaya 3.6.2 + CLASS 3.4.1 (validation/compare_cobaya.py), with
