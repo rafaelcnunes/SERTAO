@@ -280,7 +280,9 @@ Expected output:
 
 ## HybridCosmology (CLASS interface)
 
-The `HybridCosmology` module connects SERTAO to the [CLASS](https://github.com/lesgourg/class_public) Boltzmann solver, providing access to the matter power spectrum P(k, z), transfer function T(k, z), and other perturbation-level quantities. It inherits from `GenericCosmology` and is fully compatible with all likelihoods.
+The `HybridCosmology` module connects SERTAO to the [CLASS](https://github.com/lesgourg/class_public) Boltzmann solver, providing access to the matter power spectrum P(k, z), transfer function T(k, z), and other perturbation-level quantities. It inherits from `GenericCosmology` and is meant for calculations and figures; `run.py` does not use it.
+
+CLASS does not know the function H(z) given to `HybridCosmology`: it solves the cosmology described by `class_params`, ΛCDM by default. For another model give the equivalent parameters, e.g. `{'Omega_Lambda': 0, 'w0_fld': -0.9, 'wa_fld': 0}`. A warning is issued if the two backgrounds differ by more than 0.5% at z ≤ 5.
 
 ---
 
@@ -288,7 +290,7 @@ The `HybridCosmology` module connects SERTAO to the [CLASS](https://github.com/l
 
 Full documentation is available in the user manual:
 
-[📄 Download the SERTAO Manual (PDF)](docs/Guia_SERTAO.pdf)
+[📄 Download the SERTAO Manual (PDF)](docs/Guia_SERTAO.pdf) (source: `main.tex`)
 
 ---
 

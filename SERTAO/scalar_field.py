@@ -25,7 +25,7 @@ energy and is not considered a solution here.
 
 New potential: subclass Potential, set `lam` and `phi_ini`, and return
 (V, V') from __call__, with V(phi_ini) = 1. That is enough. To make it as fast
-as the potentials below (~30 times), write it instead as a function of
+as the potentials below (~10 times), write it instead as a function of
 (phi, args) decorated with @compiled, and set `kernel` and `args`.
 """
 
@@ -39,7 +39,7 @@ from SERTAO.neutrinos import light_species
 try:
     from numba import njit
     compiled = njit(error_model="numpy")
-except ImportError:                       # same results, ~30 times slower
+except ImportError:                       # same results, ~10 times slower
     def compiled(function):
         return function
 
