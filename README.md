@@ -126,7 +126,7 @@ def H_model(z, p):
     return p['H0'] * np.sqrt(np.where(H2 > 0.0, H2, np.nan))
 ```
 
-`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos (one massive species) and must be included whenever `CMB θ*` is used. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
+`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos (one massive species) and is required by BAO, `FS_DESI` and `CMB θ*`: the sound horizon is integrated from H(z), including its early expansion. SERTAO refuses a model without radiation if one of these datasets is used. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
 
 Then create `configs/my_model.yaml` with all its parameters and run it:
 
@@ -211,12 +211,21 @@ SERTAO/
 Results are saved in `chains/` in [GetDist](https://github.com/cmbant/getdist) format:
 
 ```
-chains/LCDM_1.txt          # weight | -logL | parameters
+chains/LCDM_1.txt          # weight | -logL | parameters | derived parameters
 chains/LCDM.paramnames     # parameter names and LaTeX labels
 chains/LCDM.ranges         # prior ranges
 chains/LCDM_logZ.txt       # Bayesian evidence  log Z ± σ_Z
 chains/LCDM.config.yaml    # configuration and code version used
 ```
+
+Derived parameters are added to the chains, ready to be plotted:
+
+| Name | Meaning | Included when |
+|---|---|---|
+| `Omega_m` | Ω_cdm + Ω_b, without neutrinos | always |
+| `omega_b` | Ω_b h² | always |
+| `S8` | σ8 (Ω_m/0.3)^0.5 | `sigma8` is sampled |
+| `rd` | sound horizon at the drag epoch, in Mpc | BAO, `FS_DESI` or `CMB θ*` is used |
 
 ---
 
@@ -296,3 +305,6 @@ Full documentation is available in the user manual:
 
 ---
 
+## License
+
+The code is distributed under the [MIT License](LICENSE). The files in `data/` were produced by the respective collaborations and are not covered by it: cite the original papers when you use them.
