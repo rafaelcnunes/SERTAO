@@ -1,0 +1,994 @@
+\documentclass[12pt,a4paper]{article}
+
+% babel removed for compatibility
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{mdframed}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+
+\geometry{margin=2.5cm}
+\onehalfspacing
+
+% ── Colours ────────────────────────────────────────────────────
+\definecolor{azulescuro}{RGB}{0,0,139}
+\definecolor{codegreen} {rgb}{0,0.6,0}
+\definecolor{codegray}  {rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\definecolor{alertbg}   {rgb}{1.0,0.97,0.87}
+\definecolor{alertborder}{rgb}{0.9,0.6,0.0}
+\definecolor{infobg}    {rgb}{0.92,0.96,1.0}
+\definecolor{infoborder}{rgb}{0.2,0.5,0.9}
+
+% ── Code style ─────────────────────────────────────────────────
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=5pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=2,
+    frame=single,
+    rulecolor=\color{black},
+    framesep=6pt,
+    frameround=tttt,
+    framexleftmargin=6pt
+}
+\lstset{style=mystyle}
+
+% ── Caixas de destaque ─────────────────────────────────────────
+\newtcolorbox{nota}{
+  colback=infobg, colframe=infoborder,
+  fonttitle=\bfseries, title=Nota,
+  breakable, arc=2mm
+}
+\newtcolorbox{aviso}{
+  colback=alertbg, colframe=alertborder,
+  fonttitle=\bfseries, title=Atenção,
+  breakable, arc=2mm
+}
+
+% ── Title ──────────────────────────────────────────────────────
+\title{%
+  \textbf{SERTAO}\\[0.4em]
+  \large System for Estimation of cosmological paRameTers\\
+  and Analysis of Observables\\[0.3em]
+  \normalsize Manual do Usuário
+}
+\author{Rafael C.\ Nunes}
+\date{}
+
+% ───────────────────────────────────────────────────────────────
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+% ═══════════════════════════════════════════════════════════════
+\section{Introdução}
+% ═══════════════════════════════════════════════════════════════
+
+O \textbf{SERTAO} é um \textit{framework} em Python para estimativa
+estatística de parâmetros cosmológicos a partir de dados observacionais.
+O código foi projetado para ser modular e de uso direto: o usuário define
+apenas o modelo cosmológico de interesse e o SERTAO cuida de todo o resto,
+desde o cálculo das likelihoods até a geração e o salvamento das cadeias.
+
+A ideia central é clara: o usuário interage com \textbf{um único arquivo}
+de configuração, enquanto toda a infraestrutura interna --- engine de
+likelihood, amostragem via \textit{nested sampling}, salvamento de resultados ---
+opera de forma completamente automática e transparente.
+
+Em termos práticos, o usuário precisa apenas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item definir o modelo cosmológico por meio de uma função $H(z, p)$;
+  \item escolher os conjuntos de dados observacionais;
+  \item especificar os \textit{priors} dos parâmetros;
+  \item executar a análise com um único comando.
+\end{itemize}
+
+\begin{nota}
+  Nenhum conhecimento prévio do código interno é necessário para usar o
+  SERTAO. A leitura das seções~\ref{sec:instalacao} e~\ref{sec:executar}
+  é suficiente para iniciar uma análise.
+\end{nota}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Requisitos e Instalação}
+\label{sec:instalacao}
+% ═══════════════════════════════════════════════════════════════
+
+\subsection{Requisitos}
+
+O SERTAO requer apenas uma instalação padrão de Python e um conjunto
+reduzido de bibliotecas científicas amplamente disponíveis:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Python} $\geq$ \texttt{3.9} (versões 3.10, 3.11, 3.12 são suportadas)
+\end{itemize}
+
+As dependências externas são instaladas via \texttt{pip}:
+
+\begin{lstlisting}[language=bash]
+pip install numpy scipy matplotlib pandas dynesty mpi4py
+\end{lstlisting}
+
+\subsection{Instalação}
+
+No diretório raiz do projeto, execute:
+
+\begin{lstlisting}[language=bash]
+pip install -e .
+\end{lstlisting}
+
+A opção \texttt{-e} (modo editável) é recomendada durante o uso: qualquer
+alteração nos arquivos é refletida imediatamente, sem necessidade de
+reinstalar.
+
+\subsection{Estrutura de diretórios}
+
+Após a instalação, o projeto tem a seguinte organização:
+
+\begin{lstlisting}
+SERTAO/
+|
+|-- run.py                    # Ponto de entrada: executa qualquer modelo
+|-- test_likelihoods.py       # Suite de testes (21 testes automatizados)
+|-- plot_chains_example.py    # Exemplo de visualizacao de resultados
+|
+|-- theory_models/            # Modelos cosmologicos prontos para uso
+|   |-- LCDM.py               # Lambda-CDM padrao
+|   |-- LCDM_neutrinos.py     # Lambda-CDM + neutrinos massivos
+|   |-- wCDM.py               # Energia escura w = constante
+|   |-- w0waCDM.py            # Parametrizacao CPL (w0, wa)
+|   |-- scalar_field_run.py   # Quintessencia (campo escalar)
+|
+|-- SERTAO/                   # Biblioteca interna (nao modificar)
+|   |-- engine.py             # Motor de likelihood
+|   |-- cosmology.py          # Distancias e crescimento de estruturas
+|   |-- neutrinos.py          # Densidade de neutrinos (WMAP-7)
+|   |-- MCMC.py               # Nested sampling e saida de resultados
+|   |-- scalar_field.py       # Dinamica de campo escalar
+|   `-- hybrid_cosmology.py   # Interface com CLASS
+|
+|-- likelihoods/              # Funcoes de likelihood (nao modificar)
+|   |-- BAO_desi.py           # BAO DESI DR2
+|   |-- BAO_2D.py             # BAO angular bidimensional
+|   |-- PP.py                 # Supernovas Pantheon+
+|   |-- PP_SHOES.py           # Pantheon+ calibrado pelo SH0ES
+|   |-- Union3.py             # Supernovas Union 3.0
+|   |-- BBN.py                # Nucleossintese primordial
+|   |-- CMBTheta.py           # CMB comprimida (R, la, omega_b h^2)
+|   |-- CC.py                 # Cronometros cosmicos
+|   |-- rsd_likelihood.py     # Crescimento de estruturas (f*sigma8)
+|   `-- f_likelihood.py       # Taxa de crescimento f(z)
+|
+|-- data/                     # Dados observacionais (nao modificar)
+`-- chains/                   # Cadeias geradas (criado automaticamente)
+\end{lstlisting}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Como Executar uma Análise}
+\label{sec:executar}
+% ═══════════════════════════════════════════════════════════════
+
+\subsection{O ponto de entrada: \texttt{run.py}}
+
+Todo o SERTAO é controlado por um único comando:
+
+\begin{lstlisting}[language=bash]
+python run.py --model NOME_DO_MODELO
+\end{lstlisting}
+
+O argumento \texttt{--model} indica qual arquivo dentro de
+\texttt{theory\_models/} será usado. Por exemplo:
+
+\begin{lstlisting}[language=bash]
+# LCDM padrao
+python run.py --model LCDM
+
+# LCDM com neutrinos massivos
+python run.py --model LCDM_neutrinos
+
+# Modelo CPL (energia escura dinamica)
+python run.py --model w0waCDM
+\end{lstlisting}
+
+Para rodar com MPI e gerar múltiplas cadeias independentes (recomendado
+para publicações):
+
+\begin{lstlisting}[language=bash]
+mpirun -np 4 python run.py --model LCDM
+\end{lstlisting}
+
+Opções adicionais disponíveis:
+
+\begin{lstlisting}[language=bash]
+python run.py --model LCDM --nlive 500    # mais pontos vivos (maior precisao)
+python run.py --model LCDM --no-resume    # comecar do zero (ignorar checkpoint)
+python run.py --model LCDM --output meus_resultados/
+\end{lstlisting}
+
+\subsection{O que aparece na tela durante a execução}
+
+Ao iniciar, o SERTAO imprime um cabeçalho informativo. Em seguida,
+atualiza uma tabela a cada 30 segundos mostrando o estado atual da
+amostragem:
+
+\begin{lstlisting}[caption={Exemplo de saída no terminal durante uma análise LCDM}]
+=================================================================
+  SERTAO  .  Cosmological parameter estimation
+=================================================================
+  Analysis   : LCDM
+  Parameters : H0, Omega_cdm, Omega_b
+  Datasets   : Pantheon+, BAO_DESI, BBN
+  Method     : Nested Sampling (dynesty)
+  Live pts   : 300   |   stop DlogZ < 0.1
+  Processes  : 1
+  Checkpoint : fresh run
+  Output     : chains/
+=================================================================
+  Rows every 30 s  |  chi2_eff = -2 ln L  |  DlogZ stops at 0.1
+
+-----------------------------------------------------------------
+    iter         H0  Omega_cdm  Omega_b  chi2_eff  logZ  DlogZ  calls
+-----------------------------------------------------------------
+     312      67.41     0.2638   0.0493     23.87 -12.44  0.821  6,240
+     512      67.89     0.2612   0.0491     22.14 -12.41  0.621  11,264
+    1240      67.36     0.2642   0.0493     21.98 -12.39  0.104  27,280
+-----------------------------------------------------------------
+=================================================================
+  Run complete v
+  Wall time  : 0:04:12
+  log Z      : -12.3847 +- 0.0523
+  Iterations : 1,240
+  Calls      : 27,280
+
+  Best-fit parameters  (max log L point):
+    H0             = 67.361234
+    Omega_cdm      = 0.264198
+    Omega_b        = 0.049312
+    chi2_eff       = 21.9841
+
+  Chains     : chains/LCDM_1.txt
+  Evidence   : chains/LCDM_logZ.txt
+=================================================================
+\end{lstlisting}
+
+O significado de cada coluna da tabela:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{iter}: número de pontos mortos já coletados pelo sampler;
+  \item \textbf{params}: valores dos parâmetros do ponto sendo descartado
+    — convergem em torno do melhor ajuste ao longo do tempo;
+  \item \textbf{chi2\_eff}: $-2\ln\mathcal{L}$ do ponto atual
+    (diminui conforme a análise avança);
+  \item \textbf{logZ}: evidência Bayesiana acumulada;
+  \item \textbf{$\Delta$logZ}: evidência restante — a análise para quando
+    este valor cai abaixo de \texttt{dlogz} (padrão: 0.1);
+  \item \textbf{calls}: total de avaliações de likelihood realizadas.
+\end{itemize}
+
+\subsection{Retomada automática (\textit{checkpoint})}
+
+Se a análise for interrompida (queda de energia, tempo limite de cluster,
+etc.), basta rodar o mesmo comando novamente. O SERTAO detecta
+automaticamente o \textit{checkpoint} salvo e retoma de onde parou:
+
+\begin{lstlisting}[language=bash]
+python run.py --model LCDM   # retoma automaticamente se existir checkpoint
+\end{lstlisting}
+
+Para forçar uma análise do zero, eliminando o checkpoint anterior:
+
+\begin{lstlisting}[language=bash]
+python run.py --model LCDM --no-resume
+\end{lstlisting}
+
+\subsection{Arquivos de saída}
+
+Ao final da execução, os seguintes arquivos são gerados no diretório
+\texttt{chains/} (ou no definido por \texttt{--output}):
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{LCDM\_1.txt}, \texttt{LCDM\_2.txt}, \ldots: cadeias no
+    formato padrão do \texttt{GetDist} (colunas: peso, $-\ln\mathcal{L}$,
+    parâmetros);
+  \item \texttt{LCDM.paramnames}: nomes e símbolos \LaTeX{} dos parâmetros;
+  \item \texttt{LCDM.ranges}: intervalos dos priors;
+  \item \texttt{LCDM\_logZ.txt}: evidência Bayesiana $\ln Z \pm \sigma_Z$.
+\end{itemize}
+
+Esses arquivos são compatíveis com o \texttt{GetDist} e podem ser usados
+diretamente para gerar contornos de confiança.
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Datasets Disponíveis}
+\label{sec:datasets}
+% ═══════════════════════════════════════════════════════════════
+
+O SERTAO implementa as seguintes likelihoods observacionais:
+
+\begin{center}
+\begin{tabular}{llp{6cm}}
+\toprule
+\textbf{Nome} & \textbf{Arquivo} & \textbf{Descrição} \\
+\midrule
+\texttt{BAO\_DESI} & \texttt{BAO\_desi.py}
+  & BAO do DESI DR2 (7 bins, $0.3 < z < 2.3$) \\
+\texttt{BAO\_2D}   & \texttt{BAO\_2D.py}
+  & BAO angular bidimensional \\
+\texttt{Pantheon+} & \texttt{PP.py}
+  & 1701 supernovas Ia ($0.01 < z < 2.3$) \\
+\texttt{Pantheon+SHOES} & \texttt{PP\_SHOES.py}
+  & Pantheon+ calibrado com âncora Cepheids \\
+\texttt{Union3}    & \texttt{Union3.py}
+  & Union 3.0 (2087 supernovas Ia) \\
+\texttt{BBN}       & \texttt{BBN.py}
+  & Prior gaussiano em $\omega_b h^2$ (Planck 2018) \\
+\texttt{CMB $\theta$*}    & \texttt{CMBTheta.py}
+  & CMB comprimida: $R$, $\ell_a$, $\omega_b h^2$ \\
+\texttt{CC}        & \texttt{CC.py}
+  & Cronômetros cósmicos $H(z)$ \\
+\texttt{RSD}       & \texttt{rsd\_likelihood.py}
+  & Crescimento de estruturas $f\sigma_8(z)$ \\
+\texttt{f}         & \texttt{f\_likelihood.py}
+  & Taxa de crescimento $f(z)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{aviso}
+  \textbf{Pantheon+} e \textbf{Union3} não podem ser usados
+  simultaneamente --- medem o mesmo observável (distância de luminosidade)
+  com catálogos diferentes. O SERTAO detecta essa combinação e retorna
+  um erro explicativo antes de iniciar a análise.
+\end{aviso}
+
+\paragraph{Parâmetros de incômodo adicionados automaticamente.}
+Alguns datasets requerem parâmetros de incômodo livres. O arquivo de
+modelo cuida disso automaticamente:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{Pantheon+} ou \texttt{Pantheon+SHOES}:
+    adiciona $M_B \in (-21, -18)$;
+  \item \texttt{Union3}: adiciona $M_\mathrm{cal} \in (-20, -17)$;
+  \item \texttt{RSD} ou \texttt{f}: adiciona $\sigma_8 \in (0.5, 1.0)$.
+\end{itemize}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Modelos Disponíveis em \texttt{theory\_models/}}
+\label{sec:modelos}
+% ═══════════════════════════════════════════════════════════════
+
+Cada arquivo em \texttt{theory\_models/} é autossuficiente: define
+os datasets, os priors e a função $H(z)$ para um modelo cosmológico
+específico. O usuário configura apenas o arquivo do modelo desejado.
+
+\subsection{\texttt{LCDM.py} --- $\Lambda$CDM}
+
+Modelo padrão: universo plano com constante cosmológica $\Lambda$ e radiação
+de fótons. Parâmetros livres: $H_0$, $\Omega_\mathrm{cdm}$, $\Omega_b$.
+
+\begin{equation}
+H^2(z) = H_0^2
+\left[
+  \Omega_m(1+z)^3 + \Omega_r(1+z)^4 + \Omega_\Lambda
+\right],
+\end{equation}
+
+onde $\Omega_\Lambda = 1 - \Omega_m - \Omega_r$ (universo plano) e
+$\Omega_r = \omega_\gamma / h^2$, com $\omega_\gamma = 2.469 \times 10^{-5}$
+(Fixsen 2009).
+
+\subsection{\texttt{LCDM\_neutrinos.py} --- $\Lambda$CDM + neutrinos massivos}
+
+Extensão do $\Lambda$CDM que inclui neutrinos massivos de forma rigorosa.
+A densidade de neutrinos é calculada pelo formalismo WMAP-7
+(Komatsu et al.\ 2011, Apêndice C), que rastreia a transição
+relativístico~$\to$~não-relativístico espécie a espécie por meio da integral de Fermi-Dirac:
+
+\begin{equation}
+\Omega_\nu(z) = 0.2271\,\frac{N_\mathrm{eff}}{N_\mathrm{esp}}\,
+\Omega_\gamma(z)\sum_i f\!\left(\frac{m_i}{T_\nu(z)}\right),
+\end{equation}
+
+onde $T_\nu(z) = T_{\nu,0}(1+z)$, $T_{\nu,0} = (4/11)^{1/3} T_\mathrm{CMB} = 1.945\,\mathrm{K}$, e a função de Fermi-Dirac é aproximada por
+
+\begin{equation}
+f(y) \approx \left[1 + (0.3173\,y)^{1.83}\right]^{1/1.83},
+\quad y = \frac{m_i}{T_\nu(z)}.
+\end{equation}
+
+Esta aproximação tem precisão melhor que $0.35\%$ para todo $y \in [0, \infty)$.
+
+O arquivo oferece quatro modos configuráveis:
+
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+\texttt{SAMPLE\_NU\_MASS} & \texttt{SAMPLE\_NEFF} & Modelo & Uso típico \\
+\midrule
+False & False & $\Lambda$CDM + $\nu$ fixos & Análise padrão \\
+True  & False & $\Lambda$CDM + $\Sigma m_\nu$ livre & Limite em massa \\
+False & True  & $\Lambda$CDM + $N_\mathrm{eff}$ livre & Radiação escura \\
+True  & True  & $\Lambda$CDM + $\Sigma m_\nu$ + $N_\mathrm{eff}$ & Análise geral \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Configurações suportadas para a hierarquia de massas:
+\texttt{standard} (3 espécies degeneradas),
+\texttt{1ncdm}, \texttt{2ncdm},
+\texttt{hierarchy\_normal}, \texttt{hierarchy\_inverted}.
+
+\subsection{\texttt{wCDM.py} --- Energia escura com $w$ constante}
+
+Generalização do $\Lambda$CDM em que a equação de estado da energia escura
+é um parâmetro livre constante $w_0$:
+
+\begin{equation}
+H^2(z) = H_0^2
+\left[
+  \Omega_m(1+z)^3 + \Omega_r(1+z)^4 +
+  \Omega_{\mathrm{DE}0}\,(1+z)^{3(1+w_0)}
+\right].
+\end{equation}
+
+A expressão $(1+z)^{3(1+w_0)}$ é exata para $w = \mathrm{const}$ e não requer integração numérica. O caso $w_0 = -1$ recupera o $\Lambda$CDM.
+
+Prior padrão: $w_0 \in (-3, 1)$.
+
+\subsection{\texttt{w0waCDM.py} --- Parametrização CPL (energia escura dinâmica)}
+
+Implementa a parametrização de Chevallier--Polarski--Linder (CPL):
+
+\begin{equation}
+w(a) = w_0 + w_a(1 - a) = w_0 + w_a\,\frac{z}{1+z}.
+\end{equation}
+
+A densidade de energia escura evolui segundo:
+
+\begin{equation}
+\frac{\rho_\mathrm{DE}(z)}{\rho_\mathrm{DE}(0)} =
+(1+z)^{3(1+w_0+w_a)}\,\exp\!\left(-\frac{3\,w_a\,z}{1+z}\right).
+\end{equation}
+
+Esta fórmula fechada é obtida integrando analiticamente a equação de continuidade e é numericamente estável para todo $z \geq 0$. Não há integração numérica de $\rho_\mathrm{DE}$.
+
+O parâmetro de Hubble é então:
+
+\begin{equation}
+H^2(z) = H_0^2
+\left[
+  \Omega_m(1+z)^3 + \Omega_r(1+z)^4 +
+  \Omega_{\mathrm{DE}0}\,
+  (1+z)^{3(1+w_0+w_a)}\,e^{-3w_a z/(1+z)}
+\right].
+\end{equation}
+
+Limites:
+\begin{itemize}[leftmargin=1.5em, itemsep=0pt]
+  \item $w_a = 0$: recupera o modelo $w$CDM;
+  \item $w_0 = -1$, $w_a = 0$: recupera o $\Lambda$CDM.
+\end{itemize}
+
+Priors padrão (compatíveis com DESI DR2):
+$w_0 \in (-3, 1)$, $w_a \in (-3, 2)$.
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Como Criar um Novo Modelo}
+\label{sec:novo_modelo}
+% ═══════════════════════════════════════════════════════════════
+
+Criar um novo modelo no SERTAO é simples: basta criar um arquivo
+\texttt{.py} em \texttt{theory\_models/} com três elementos obrigatórios.
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{\texttt{DATASETS}}: lista de datasets a usar.
+  \item \textbf{\texttt{PRIORS}}: dicionário com os intervalos dos parâmetros.
+  \item \textbf{\texttt{H\_model(z, p)}}: função que retorna $H(z)$
+    em km/s/Mpc, dado o vetor de parâmetros \texttt{p}.
+\end{enumerate}
+
+\subsection{Exemplo: modelo $w$CDM simples}
+
+\begin{lstlisting}[language=python, caption={theory\_models/meu\_wCDM.py}]
+import numpy as np
+
+DATASETS = ['Pantheon+', 'BAO_DESI', 'BBN']
+ANALYSIS_NAME = "meu_wCDM"
+
+PRIORS = {
+    'H0':        (40.0, 90.0),
+    'Omega_cdm': (0.10, 0.50),
+    'Omega_b':   (0.02, 0.06),
+    'w0':        (-3.0,  1.0),
+    'M_B':       (-21.0,-18.0),   # nuisance para Pantheon+
+}
+
+_OMEGA_GAMMA_H2 = 2.469e-5        # densidade de fotons hoje
+
+def H_model(z, p):
+    H0      = p['H0']
+    h       = H0 / 100.0
+    Omega_m = p['Omega_cdm'] + p['Omega_b']
+    Omega_r = _OMEGA_GAMMA_H2 / h**2
+    w0      = p['w0']
+
+    Omega_DE = 1.0 - Omega_m - Omega_r   # universo plano
+
+    H2 = (Omega_m * (1+z)**3
+        + Omega_r * (1+z)**4
+        + Omega_DE * (1+z)**(3*(1+w0)))
+
+    return H0 * np.sqrt(max(H2, 0.0))
+\end{lstlisting}
+
+Para rodar:
+
+\begin{lstlisting}[language=bash]
+python run.py --model meu_wCDM
+\end{lstlisting}
+
+O SERTAO detecta o novo arquivo automaticamente. Se o nome for digitado
+errado, uma lista dos modelos disponíveis é impressa na tela.
+
+\subsection{Diretrizes para a função \texttt{H\_model}}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Retornar \texttt{np.nan} (não zero) quando $H^2 \leq 0$
+    --- o engine interpreta \texttt{nan} como ponto fisicamente inválido
+    e o rejeita corretamente.
+  \item A função deve aceitar tanto escalares quanto arrays NumPy como
+    argumento \texttt{z}. Use \texttt{np.where} para vetorizar guards:
+    \texttt{H0 * np.sqrt(np.where(H2 > 0, H2, np.nan))}.
+  \item Inclua sempre a componente de radiação
+    ($\Omega_r = 2.469\times10^{-5}/h^2$) quando o dataset
+    \texttt{CMB theta*} estiver ativo, pois ele é sensível à
+    expansão em $z \sim 1090$.
+  \item Para modelos de energia escura com $w \neq -1$: a componente de
+    energia escura deve ser conservada separadamente (não absorvida em
+    $\Omega_\Lambda$).
+\end{itemize}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Componentes Internos}
+\label{sec:internos}
+% ═══════════════════════════════════════════════════════════════
+
+Esta seção descreve os módulos internos do SERTAO. O usuário \textbf{não}
+precisa modificar nenhum deles para conduzir análises padrão.
+
+\subsection{\texttt{engine.py} --- Motor de likelihood}
+
+O \texttt{engine.py} é o núcleo do framework. Para cada ponto
+$\boldsymbol{\theta}$ proposto pelo sampler:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item verifica o cache LRU --- se o ponto já foi avaliado, retorna o
+    resultado instantaneamente;
+  \item aplica a rejeição antecipada de $\Omega_m$ (garante
+    $0 < \Omega_m < 1$ antes de qualquer cálculo);
+  \item constrói o objeto \texttt{GenericCosmology} com a função
+    $H(z)$ do modelo;
+  \item pré-aquece o cache de distâncias até $z = 4$ em uma única
+    operação, evitando reconstruções repetidas durante o cálculo das
+    likelihoods;
+  \item avalia as likelihoods em ordem crescente de custo computacional
+    (BBN~$\to$~CMB~$\to$~BAO~$\to$~CC~$\to$~RSD~$\to$~SNe Ia),
+    interrompendo imediatamente ao encontrar $-\infty$.
+\end{enumerate}
+
+A avaliação na ordem crescente de custo é importante: BBN e CMB são
+muito mais baratos que Pantheon+ ($\sim 1700$ supernovas) e frequentemente
+rejeitam pontos inviáveis antes que o cálculo chegue aos datasets pesados.
+
+\textcolor{azulescuro}{\textbf{Este arquivo não deve ser modificado pelo usuário.}}
+
+\subsection{\texttt{cosmology.py} --- Distâncias e crescimento}
+
+Define a classe \texttt{GenericCosmology}, que recebe qualquer função
+$H(z)$ e fornece todas as grandezas cosmológicas necessárias para as
+likelihoods:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Distâncias}: comóvel $D_C$, luminosidade $D_L$,
+    diâmetro angular $D_A$, BAO ($D_M$, $D_H$, $D_V$);
+  \item \textbf{Horizonte de som}: fórmula de \textit{fitting} $r_d$,
+    com $N_\mathrm{eff} = 3.044$ (Planck 2018);
+  \item \textbf{Crescimento linear}: $D(z)$, $f(z)$, $\sigma_8(z)$,
+    $f\sigma_8(z)$.
+\end{itemize}
+
+\paragraph{Cache de distâncias em dois segmentos.}
+Para evitar a reconstrução repetida do cache durante o cálculo das
+likelihoods, o SERTAO usa uma grade adaptativa:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Segmento 1} ($z < 4$, 1.000 pontos): cobre todos os
+    datasets de baixo redshift (BAO, SNe, CC, RSD). Erro relativo
+    $< 0.001\%$ --- muito abaixo das incertezas observacionais de $\sim 0.5\%$.
+  \item \textbf{Segmento 2} ($4 < z < z_\mathrm{CMB}$, 5.000 pontos):
+    construído apenas quando o dataset CMB~$\theta_*$ está ativo.
+    Erro relativo $< 0.007\%$ em $\chi(z^* \approx 1090)$.
+\end{itemize}
+
+A versão anterior usava 10.000 pontos em um único segmento de $z = 0$
+até $z \approx 1150$. Isso causava dois problemas simultâneos: os pontos
+ficavam muito espaçados na região de baixo redshift (erro de $0.3\%$ nos
+redshifts do BAO quando CMB estava ativo) e o cache era reconstruído
+múltiplas vezes por avaliação de likelihood. A estratégia de dois
+segmentos elimina ambos.
+
+\paragraph{Equação de crescimento.}
+A equação diferencial para o fator de crescimento linear é:
+
+\begin{equation}
+\frac{d^2 D}{da^2}
++
+\left[\frac{3}{a}
++ \frac{1}{a}\frac{d\ln H}{d\ln a}\right]
+\frac{dD}{da}
+- \frac{3}{2}\,\frac{\Omega_m(a)}{a^2}\,D = 0,
+\end{equation}
+
+onde $\Omega_m(a) = \Omega_{m,0}(1+z)^3 H_0^2/H^2(z)$ e o termo
+$d\ln H/d\ln a = -\tfrac{3}{2}\Omega_m(a)$ é calculado analiticamente
+(válido para energia escura suave em RG), eliminando as três avaliações
+de $H(z)$ por passo da versão anterior.
+
+A condição inicial é imposta em $z_\mathrm{ini} = 50$ (matéria dominante),
+onde a solução atratora $D \propto a$ é exata a menos de $10^{-5}$.
+
+\textcolor{azulescuro}{\textbf{Este arquivo não deve ser modificado pelo usuário.}}
+
+\subsection{\texttt{neutrinos.py} --- Neutrinos massivos}
+
+Implementa a evolução de $\Omega_\nu(z)$ usando o formalismo WMAP-7
+(Komatsu et al.\ 2011). A função $f(y)$ interpola suavemente entre o
+regime relativístico [$f(0) = 1$, $\rho_\nu \propto a^{-4}$] e o regime
+não-relativístico [$f(y) \approx Ay$ para $y \gg 1$, $\rho_\nu \propto a^{-3}$].
+
+A equação de estado efetiva $w_\nu(z)$ é derivada da derivada logarítmica
+de $\Omega_\nu(z)$, garantindo consistência interna.
+O redshift de transição para cada espécie $i$ é
+$z_{\mathrm{trans},i} \approx m_i/T_{\nu,0} - 1$.
+Para $m_i = 0.02\,\mathrm{eV}$: $z_\mathrm{trans} \approx 118$.
+
+\textcolor{azulescuro}{\textbf{Este arquivo não deve ser modificado pelo usuário.}}
+
+\subsection{\texttt{MCMC.py} --- Nested sampling}
+
+Implementa a amostragem via \texttt{dynesty} com as seguintes
+características:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\textit{Wrapper} pickle-safe}: a função de likelihood é
+    embrulhada em uma classe de nível de módulo (\texttt{\_SERTAOLikelihood}),
+    permitindo que o \texttt{dynesty} salve e restaure checkpoints
+    corretamente via \texttt{pickle};
+  \item \textbf{Tabela ao vivo}: durante a execução, o terminal exibe
+    uma tabela atualizada a cada 30 segundos com o estado atual da
+    amostragem. O stdout real é capturado antes de qualquer redirecionamento,
+    garantindo que as linhas apareçam mesmo com o output do \texttt{dynesty}
+    suprimido;
+  \item \textbf{MPI}: suporte nativo via \texttt{mpi4py};
+  \item \textbf{Saída GetDist}: as cadeias são salvas no formato padrão
+    \texttt{weight | loglike | params...}.
+\end{itemize}
+
+\textcolor{azulescuro}{\textbf{Este arquivo não deve ser modificado pelo usuário.}}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Função de Crescimento: Quando Modificar?}
+\label{sec:crescimento}
+% ═══════════════════════════════════════════════════════════════
+
+Para todos os modelos de energia escura suave em Relatividade Geral ---
+$\Lambda$CDM, $w$CDM, CPL, quintessência --- a equação de crescimento
+linear implementada é automaticamente correta. \textbf{Nenhuma modificação
+é necessária}. Basta fornecer a função $H(z)$ correta.
+
+A modificação só é necessária quando o modelo introduz:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item Gravidade modificada (ex.: $f(R)$, Horndeski, DGP);
+  \item Acoplamento direto matéria--energia escura;
+  \item Energia escura com clustering significativo;
+  \item Modificação explícita da equação de Poisson:
+    $k^2\Phi = -4\pi G_\mathrm{eff}(z)\,a^2\rho_m\delta$.
+\end{enumerate}
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+\textbf{Modelo} & \textbf{Modificar crescimento?} \\
+\midrule
+$\Lambda$CDM        & Não \\
+$w$CDM              & Não \\
+CPL ($w_0 w_a$CDM)  & Não \\
+Quintessência       & Não \\
+$f(R)$, Horndeski   & Sim \\
+Acoplamento DE--DM  & Sim \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Extensão para gravidade modificada: $\mu(a)$}
+
+Em modelos de gravidade modificada, a equação de crescimento torna-se:
+
+\begin{equation}
+\frac{d^2 D}{da^2}
++
+\left[\frac{3}{a} + \frac{1}{a}\frac{d\ln H}{d\ln a}\right]
+\frac{dD}{da}
+-
+\frac{3}{2}\,\frac{\mu(a)\,\Omega_m(a)}{a^2}\,D = 0,
+\end{equation}
+
+onde $\mu(a) = G_\mathrm{eff}(a)/G$. O caso padrão da RG é $\mu(a) = 1$.
+
+Para implementar, adicione o parâmetro \texttt{mu\_of\_a} à classe
+\texttt{GenericCosmology} e modifique o termo fonte em \texttt{\_growth\_ode}:
+
+\begin{lstlisting}[language=python]
+# Em cosmology.py (dentro de _growth_ode):
+mu = self.mu(a)   # mu(a) = 1 para Relatividade Geral
+
+d2D_da2 = (
+    -(3.0/a + dlnH_dlnA/a) * dD_da
+    + 1.5 * mu * Omega_m_a * D / a**2
+)
+\end{lstlisting}
+
+Parametrizações comuns de $\mu(a)$:
+
+\begin{align}
+\mu(a) &= 1 + \mu_0(1-a) && \text{(linear em }a\text{)} \\
+\mu(a) &= 1 + \mu_0\,\Omega_\mathrm{DE}(a) && \text{(proporcional à fração DE)} \\
+\mu(a) &= 1 && \text{(GR padrão)} \notag
+\end{align}
+
+O caso $\mu_0 = 0$ deve recuperar exatamente o resultado da RG.
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Módulo de Campo Escalar (\texttt{scalar\_field.py})}
+\label{sec:campo_escalar}
+% ═══════════════════════════════════════════════════════════════
+
+O módulo \texttt{scalar\_field.py} implementa a dinâmica de quintessência
+canônica usando variáveis adimensionais no espaço de fase:
+
+\begin{equation}
+x \equiv \frac{\dot{\phi}}{\sqrt{6}\,H\,M_\mathrm{Pl}}, \quad
+y \equiv \frac{\sqrt{V(\phi)}}{\sqrt{3}\,H\,M_\mathrm{Pl}}, \quad
+\lambda \equiv -M_\mathrm{Pl}\,\frac{V_{,\phi}}{V}.
+\end{equation}
+
+A variável independente é o número de $e$-folds $N = \ln a$.
+As equações de evolução são:
+
+\begin{align}
+\frac{dx}{dN} &= -3x + \lambda\sqrt{\tfrac{3}{2}}\,y^2
++ \tfrac{3}{2}x(1 + x^2 - y^2), \\
+\frac{dy}{dN} &= -\lambda\sqrt{\tfrac{3}{2}}\,xy
++ \tfrac{3}{2}y(1 + x^2 - y^2), \\
+\frac{d\lambda}{dN} &= -\sqrt{6}\,\lambda^2(\Gamma - 1)x,
+\end{align}
+
+onde $\Gamma \equiv V\,V_{,\phi\phi}/(V_{,\phi})^2$ codifica a forma do
+potencial. Para adicionar um novo potencial, basta implementar
+$\Gamma(\lambda)$:
+
+\begin{center}
+\begin{tabular}{llp{5cm}}
+\toprule
+\textbf{Potencial} & \textbf{Expressão} & $\Gamma(\lambda)$ \\
+\midrule
+Exponencial & $V = V_0\,e^{-\lambda\phi}$
+  & $\Gamma = 1$ \\
+Lei de potência & $V = V_0\,\phi^n$
+  & $\Gamma = (n-1)/n$ \\
+PNGB & $V = V_0[1+\cos(\phi/f)]$
+  & $\Gamma \approx 1 - 1/\lambda^2$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A partir das variáveis dinâmicas, obtemos:
+
+\begin{equation}
+\Omega_\phi = x^2 + y^2, \qquad
+w_\phi = \frac{x^2 - y^2}{x^2 + y^2}.
+\end{equation}
+
+A cosmologia resultante é passada ao \texttt{ScalarFieldCosmology},
+que herda de \texttt{GenericCosmology} e delega todo o cálculo de
+distâncias e crescimento ao módulo \texttt{cosmology.py}.
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Cosmologia Híbrida com CLASS (\texttt{hybrid\_cosmology.py})}
+\label{sec:hybrid}
+% ═══════════════════════════════════════════════════════════════
+
+O módulo \texttt{HybridCosmology} combina a infraestrutura interna do
+SERTAO com o código Boltzmann \texttt{CLASS} para modelos que requerem
+grandezas perturbativas precisas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Espectro de potência da matéria $P(k, z)$;
+  \item Função de transferência $T(k, z)$;
+  \item $\sigma(R, z)$ e outras quantidades do \texttt{CLASS}.
+\end{itemize}
+
+A classe herda de \texttt{GenericCosmology} e mantém compatibilidade
+total com todas as likelihoods. Para usar, substitua \texttt{GenericCosmology}
+por \texttt{HybridCosmology} no modelo e configure o \texttt{CLASS}
+normalmente.
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Testes Automatizados}
+\label{sec:testes}
+% ═══════════════════════════════════════════════════════════════
+
+O SERTAO inclui uma suite de 21 testes funcionais que verificam o correto
+funcionamento de todas as likelihoods sem necessidade de CLASS ou de
+qualquer dependência externa além das já instaladas.
+
+\begin{lstlisting}[language=bash]
+python test_likelihoods.py        # saida limpa
+python test_likelihoods.py -v    # mostra valores de cada teste
+\end{lstlisting}
+
+Saída esperada:
+
+\begin{lstlisting}
+=================================================================
+  SERTAO -- likelihood test suite
+=================================================================
+
+  PASS  BBN / fiducial logL
+  PASS  BBN / parameter sensitivity
+  PASS  BBN / peak at correct value
+  PASS  BAO_DESI / fiducial logL
+  PASS  BAO_DESI / sensitivity
+  ...
+  PASS  Engine / BBN + BAO_DESI
+
+=================================================================
+  Results: 21 passed  0 failed  0 skipped  / 21 total
+=================================================================
+\end{lstlisting}
+
+Cada teste verifica: (i) a likelihood retorna um valor finito e $\leq 0$
+para a cosmologia Planck 2018; (ii) o valor piora quando os parâmetros
+se afastam do melhor ajuste; (iii) a interface do engine integra corretamente
+todas as likelihoods.
+
+\begin{aviso}
+  Recomenda-se executar \texttt{test\_likelihoods.py} após qualquer
+  modificação nos arquivos de \texttt{likelihoods/} ou em
+  \texttt{SERTAO/cosmology.py} para garantir que nenhuma regressão foi
+  introduzida.
+\end{aviso}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Eficiência Computacional}
+\label{sec:eficiencia}
+% ═══════════════════════════════════════════════════════════════
+
+\subsection{Tempos esperados de execução}
+
+Os tempos abaixo foram medidos em uma máquina com processador moderno,
+análise single-core, $\mathrm{nlive} = 300$:
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Datasets} & \textbf{Custo/avaliação} & \textbf{Tempo total} \\
+\midrule
+BAO\_DESI + BBN            & $\sim 1\,\mathrm{ms}$  & $\sim 1\,\mathrm{min}$ \\
+BAO\_DESI + BBN + RSD      & $\sim 3\,\mathrm{ms}$  & $\sim 4\,\mathrm{min}$ \\
+BAO\_DESI + BBN + Pantheon+& $\sim 16\,\mathrm{ms}$ & $\sim 20\,\mathrm{min}$ \\
+BAO\_DESI + BBN + CMB + Pantheon+ & $\sim 17\,\mathrm{ms}$ & $\sim 22\,\mathrm{min}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Recomendações}
+
+\begin{itemize}[leftmargin=1.5em]
+
+\item \textbf{Use MPI para publicações.}
+  Quatro cadeias independentes garantem melhor exploração do espaço de
+  parâmetros e permitem diagnósticos de convergência:
+  \texttt{mpirun -np 4 python run.py --model LCDM}.
+
+\item \textbf{Aumente \texttt{nlive} para análises precisas.}
+  O padrão \texttt{nlive=300} é adequado para exploração. Para resultados
+  de publicação, use \texttt{nlive=500} ou mais:
+  \texttt{python run.py --model LCDM --nlive 500}.
+
+\item \textbf{O cache é automático.}
+  O engine mantém um cache LRU de até 50.000 avaliações. Pontos repetidos
+  (frequentes no \textit{rwalk} do \texttt{dynesty}) são retornados
+  instantaneamente.
+
+\item \textbf{O pré-aquecimento do cache de distâncias é automático.}
+  Após a construção do objeto cosmológico, o engine pré-aquece o cache
+  de distâncias até $z = 4$ em uma única chamada. Sem isso, o cálculo das
+  7 distâncias do BAO DESI reconstruiria o cache 7 vezes por avaliação
+  --- um fator de lentidão de $\sim 7\times$ no custo de $H(z)$.
+
+\end{itemize}
+
+
+% ═══════════════════════════════════════════════════════════════
+\section{Resumo: O que o Usuário Precisa Fazer}
+\label{sec:resumo}
+% ═══════════════════════════════════════════════════════════════
+
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.5em]
+
+\item \textbf{Escolher ou criar o modelo em \texttt{theory\_models/}.}
+  Para modelos padrão (\texttt{LCDM}, \texttt{wCDM}, \texttt{w0waCDM}),
+  apenas abrir o arquivo e ajustar \texttt{DATASETS} e os priors.
+  Para um modelo novo, criar \texttt{theory\_models/meu\_modelo.py}
+  com \texttt{DATASETS}, \texttt{PRIORS} e \texttt{H\_model}.
+
+\item \textbf{Executar a análise.}
+  \begin{lstlisting}[language=bash]
+python run.py --model meu_modelo
+mpirun -np 4 python run.py --model meu_modelo   # com MPI
+  \end{lstlisting}
+
+\item \textbf{Verificar o progresso na tela.}
+  A tabela é atualizada a cada 30 segundos. Observar o valor de
+  $\Delta\mathrm{logZ}$ decrescendo até $< 0.1$.
+
+\item \textbf{Analisar os resultados.}
+  As cadeias em \texttt{chains/} estão no formato \texttt{GetDist} e
+  prontas para uso com qualquer ferramenta compatível.
+
+\end{enumerate}
+
+\begin{nota}
+  Nenhum arquivo de \texttt{SERTAO/} ou \texttt{likelihoods/} precisa
+  ser modificado para análises padrão. Toda a configuração fica
+  exclusivamente em \texttt{theory\_models/}.
+\end{nota}
+
+\end{document}
