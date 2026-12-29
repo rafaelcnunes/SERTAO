@@ -890,6 +890,35 @@ def test_scf_growth_and_cosmology_wrapper():
 
 
 # ================================================================
+# Supernova data
+# ================================================================
+
+def _pantheon():
+    import pandas as pd
+    t = pd.read_csv(os.path.join(DATA, "Pantheon+SH0ES.dat"), sep=r"\s+")
+    C = np.fromfile(os.path.join(DATA, "Pantheon+SH0ES_STAT+SYS.cov"), sep=" ")
+    return t, C[1:].reshape(len(t), len(t))
+
+
+def test_pantheon_covariance_has_the_order_of_the_table():
+    """
+    The covariance file has no names, only an order. Light curves of the same
+    supernova from different surveys are correlated: if the rows of the table
+    are sorted in another way, this correlation is lost.
+    """
+    t, C = _pantheon()
+    R = C / np.sqrt(np.outer(np.diag(C), np.diag(C)))
+    name, r = t["CID"].to_numpy(), {"near": [], "far": []}
+    for i in range(len(t)):
+        for j in i + 1 + np.flatnonzero(name[i + 1:] == name[i]):
+            r["near" if j < 411 else "far"].append(R[i, j])
+    assert len(r["near"]) == 140 and len(r["far"]) == 51
+    assert np.median(r["near"]) > 0.3 and np.median(r["far"]) > 0.3, (
+        np.median(r["near"]), np.median(r["far"]))
+    assert t["zHD"].min() > 0.001 and t["IS_CALIBRATOR"].sum() == 77
+
+
+# ================================================================
 
 if __name__ == "__main__":
     warnings.simplefilter("ignore")
