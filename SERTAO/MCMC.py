@@ -15,10 +15,12 @@ evidence (stops when < dlogz); calls = total likelihood evaluations.
 import numpy as np
 import dynesty
 import os
+import re
 import sys
 import contextlib
 import threading
 import time
+import warnings
 from datetime import datetime, timedelta
 
 
@@ -219,21 +221,27 @@ _LATEX = {
 }
 
 
-def save_getdist(samples, weights, loglikes, param_names,
+def save_getdist(samples, weights, loglikes, priors,
                  root_name="LCDM", chain_id=1, output_dir="chains"):
-    """Save chains in GetDist format: weight | loglike | params..."""
+    """
+    Save chains in GetDist format: weight | -ln L | params...
+
+    `loglikes` is +ln L; GetDist expects the opposite sign. The prior limits
+    {param: (min, max)} go to the .ranges file, which GetDist uses to correct
+    the densities at the prior edges.
+    """
     os.makedirs(output_dir, exist_ok=True)
     base = os.path.join(output_dir, f"{root_name}_{chain_id}")
     np.savetxt(f"{base}.txt",
-               np.column_stack([weights, loglikes, samples]),
+               np.column_stack([weights, -loglikes, samples]),
                fmt="%.8e")
     if chain_id == 1:
         with open(os.path.join(output_dir, f"{root_name}.paramnames"), "w") as f:
-            for p in param_names:
+            for p in priors:
                 f.write(f"{p}\t{_LATEX.get(p, p)}\n")
         with open(os.path.join(output_dir, f"{root_name}.ranges"), "w") as f:
-            for p in param_names:
-                f.write(f"{p}\t-1e6 1e6\n")
+            for p, (lo, hi) in priors.items():
+                f.write(f"{p}\t{float(lo)} {float(hi)}\n")
     return base
 
 
@@ -251,6 +259,81 @@ class UniformPrior:
 
     def __call__(self, u: np.ndarray) -> np.ndarray:
         return self.mins + u * (self.maxs - self.mins)
+
+
+# ================================================================
+# Sampler and checkpoints
+# ================================================================
+
+def _new_sampler(likelihood, prior, nlive):
+    return dynesty.NestedSampler(
+        loglikelihood=likelihood,
+        prior_transform=prior,
+        ndim=len(prior.names),
+        nlive=nlive,
+        bound="multi",
+        sample="rwalk",
+        walks=20,
+    )
+
+
+class CheckpointMismatch(RuntimeError):
+    """The checkpoint cannot be continued by the requested analysis."""
+
+
+def _checkpoint_differences(sampler, likelihood, prior, nlive, dlogz):
+    """
+    Compare a restored sampler with the requested analysis.
+
+    Besides the declared settings, the stored log-likelihood of a few points
+    is recomputed with the current code. This also catches changes in H(z),
+    fixed parameters, data files or the library, and works for any checkpoint.
+    """
+    old_prior = sampler.prior_transform.func
+    ranges = lambda pr: {n: (float(a), float(b))
+                         for n, a, b in zip(pr.names, pr.mins, pr.maxs)}
+    old, new = ranges(old_prior), ranges(prior)
+    if list(old.items()) != list(new.items()):
+        return [f"priors: {old} -> {new}"]      # points are not comparable
+
+    diffs = []
+    old = sampler.loglikelihood.loglikelihood.func._engine.datasets
+    new = likelihood._engine.datasets
+    if set(old) != set(new):
+        diffs.append(f"datasets: {old} -> {new}")
+    if sampler.nlive != nlive:
+        diffs.append(f"nlive: {sampler.nlive} -> {nlive}")
+    reached = getattr(sampler, "sertao_dlogz", dlogz)
+    if sampler.added_live and dlogz < reached:
+        diffs.append(f"dlogz: the run is finished (dlogz = {reached}) "
+                     f"and cannot be refined to {dlogz}")
+
+    if not diffs:
+        for v, logl in _stored_points(sampler):
+            now = likelihood(v)
+            if not abs(now - logl) < 1e-4:
+                diffs.append(f"likelihood: logL = {logl:.4f} in the checkpoint, "
+                             f"{now:.4f} now, for the same parameters "
+                             "(model, fixed parameters, data or code changed)")
+                break
+    return diffs
+
+
+def _leftover_chains(output_dir, name, size):
+    """Chain files <name>_<i>.txt with i > size."""
+    pattern = re.compile(re.escape(name) + r"_(\d+)\.txt")
+    found = [pattern.fullmatch(f) for f in sorted(os.listdir(output_dir))]
+    return [m.group(0) for m in found if m and int(m.group(1)) > size]
+
+
+def _stored_points(sampler, n=5):
+    """A few (parameters, logL) pairs spread over the run, best one included."""
+    v    = np.array(list(sampler.saved_run["v"]) + list(sampler.live_v))
+    logl = np.array(list(sampler.saved_run["logl"]) + list(sampler.live_logl))
+    good = np.flatnonzero(logl > -1e10)         # dynesty stores -inf as -1e300
+    good = good[np.argsort(logl[good])]
+    pick = good[np.unique(np.linspace(0, len(good) - 1, n).astype(int))] if len(good) else []
+    return [(v[i], float(logl[i])) for i in pick]
 
 
 # ================================================================
@@ -284,14 +367,16 @@ def run_mcmc(
     nlive          : int   live points  (>=500 for publication)
     dlogz          : float stopping delta log Z
     output_dir     : str
-    resume         : bool  try to restore checkpoint
-    pre_check      : callable  pre_check(p) -> bool
+    resume         : bool  continue from the checkpoint, if there is one.
+                     Raises CheckpointMismatch if it cannot be read or was
+                     created by a different analysis; no file is modified.
+    pre_check      : callable  pre_check(p) -> bool, False rejects the point
     debug          : bool  print rejection reasons
     print_interval : float  seconds between live-monitor rows (default 30)
 
     Returns
     -------
-    dict  samples, weights, loglikes, param_names, logZ, logZerr,
+    dict  samples, weights, loglikes (+ln L), param_names, logZ, logZerr,
           results, chain_file, chain_id, rank
     """
 
@@ -326,29 +411,42 @@ def run_mcmc(
     likelihood = _SERTAOLikelihood(engine, priors, H_model, pre_check, debug)
 
     # ── Restore or create sampler ─────────────────────────────────
-    resuming, sampler = False, None
+    resuming, sampler, diffs = False, None, []
 
     if resume and os.path.exists(checkpoint_file):
         try:
-            sampler, resuming = dynesty.NestedSampler.restore(checkpoint_file), True
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                sampler = dynesty.NestedSampler.restore(checkpoint_file)
+            resuming = True
         except Exception as exc:
-            if rank == 0:
-                print(f"  [SERTAO] Checkpoint unreadable ({type(exc).__name__})"
-                      f" — starting fresh.")
-
-    if sampler is None:
-        sampler = dynesty.NestedSampler(
-            loglikelihood=likelihood,
-            prior_transform=prior_transform,
-            ndim=ndim,
-            nlive=nlive,
-            bound="multi",
-            sample="rwalk",
-            walks=20,
+            diffs = [f"{checkpoint_file} cannot be read "
+                     f"({type(exc).__name__}: {exc})"]
+        else:
+            diffs = _checkpoint_differences(
+                sampler, likelihood, prior_transform, nlive, dlogz)
+    if use_mpi:                                  # all ranks stop together
+        diffs = [d for rank_diffs in comm.allgather(diffs) for d in rank_diffs]
+    if diffs:
+        raise CheckpointMismatch(
+            f"the checkpoint of '{analysis_name}' in {output_dir}/ does not "
+            "match this analysis:\n    "
+            + "\n    ".join(dict.fromkeys(diffs))
+            + "\n  Use --no-resume to discard it and start over, or change "
+              "ANALYSIS_NAME or --output to keep both."
         )
+
+    if resuming:
+        # Same likelihood, but the current objects instead of the pickled ones
+        sampler.loglikelihood.loglikelihood.func = likelihood
+    else:
+        sampler = _new_sampler(likelihood, prior_transform, nlive)
+    finished = resuming and sampler.added_live
 
     # ── Header ────────────────────────────────────────────────────
     if rank == 0:
+        status = ("finished run, reloading results" if finished else
+                  "resuming" if resuming else "fresh run")
         sep = "=" * 65
         print(sep)
         print("  SERTAO  ·  Cosmological parameter estimation")
@@ -360,17 +458,22 @@ def run_mcmc(
         print(f"  Method     : Nested Sampling (dynesty)")
         print(f"  Live pts   : {nlive}   |   stop ΔlogZ < {dlogz}")
         print(f"  Processes  : {size}")
-        print(f"  Checkpoint : {'resuming' if resuming else 'fresh run'}")
+        print(f"  Checkpoint : {status}")
         print(f"  Output     : {output_dir}/")
         print(sep)
         print(f"  Rows every {print_interval:.0f} s  "
               f"|  chi2_eff = -2 ln L  |  ΔlogZ stops at {dlogz}")
+        leftover = _leftover_chains(output_dir, analysis_name, size)
+        if leftover:
+            print(f"  WARNING    : {', '.join(leftover)} left by an earlier run with "
+                  "more processes.\n               GetDist would combine them with "
+                  "the new chains: move them away.")
         print()
         sys.stdout.flush()
 
     # ── Start monitor BEFORE entering suppress context ────────────
     monitor = None
-    if rank == 0:
+    if rank == 0 and not finished:
         monitor = _LiveMonitor(
             sampler=sampler,
             param_names=param_names,
@@ -384,13 +487,15 @@ def run_mcmc(
     # ── Run (stdout suppressed so dynesty is silent) ──────────────
     t0 = datetime.now()
 
-    with _suppress_stdout():
-        sampler.run_nested(
-            dlogz=dlogz,
-            print_progress=False,
-            checkpoint_file=checkpoint_file,
-            resume=resuming,
-        )
+    if not finished:
+        sampler.sertao_dlogz = dlogz             # saved with the checkpoint
+        with _suppress_stdout():
+            sampler.run_nested(
+                dlogz=dlogz,
+                print_progress=False,
+                checkpoint_file=checkpoint_file,
+                resume=resuming,
+            )
 
     if rank == 0 and monitor is not None:
         monitor.stop()
@@ -408,7 +513,7 @@ def run_mcmc(
 
     chain_file = save_getdist(
         samples=samples, weights=weights, loglikes=loglikes,
-        param_names=param_names, root_name=analysis_name,
+        priors=priors, root_name=analysis_name,
         chain_id=chain_id, output_dir=output_dir,
     )
 

@@ -1,5 +1,5 @@
 # ============================================================
-# DESI DR1 Full Shape — ShapeFit likelihood
+# DESI DR1 Full Shape + reconstructed BAO — ShapeFit likelihood
 # Reference: arXiv:2411.12022, arXiv:2404.07283, arXiv:2602.18761
 # ============================================================
 #
@@ -29,17 +29,18 @@
 #
 # Fiducial cosmology (DESI DR1 flat LCDM)
 # -----------------------------------------
-# H0=67.36, Omega_m=0.3152, Omega_b=0.04930, sigma8=0.8111
-# rd_fid=147.21 Mpc
+# H0=67.36, Omega_m=0.3152 (cdm + b + 0.06 eV neutrinos), Omega_b=0.04930,
+# sigma8=0.8111
 # Fiducial quantities (DM_fid, DH_fid, DV_fid, fs8_fid, m_fid)
 # are pre-computed once at construction from GenericCosmology.
 # ============================================================
 
 import os
 import numpy as np
-from scipy.integrate import cumulative_trapezoid, solve_ivp
-from scipy.interpolate import interp1d
 import h5py
+
+from SERTAO.cosmology import GenericCosmology
+from SERTAO.neutrinos import SUM_M_FID, light_species
 
 
 class FSDESILikelihood:
@@ -51,22 +52,14 @@ class FSDESILikelihood:
     _H0_FID    = 67.36      # km/s/Mpc
     _OM_FID    = 0.3152
     _OB_FID    = 0.04930
-    _OR_FID    = 9.18e-5    # radiation (photons + massless nu)
     _S8_FID    = 0.8111     # sigma8 at z=0
-    # rd_fid is computed self-consistently from rd_sound_horizon()
-    # at the DESI DR1 fiducial cosmology (H0=67.36, Om=0.3152, Ob=0.04930)
-    # using our Eisenstein-Hu fitting formula. This ensures s=rd_fid/rd=1
-    # exactly at the fiducial cosmology, giving qiso=1.000000.
-    # Note: DESI uses CLASS (rd=147.21 Mpc); our fitting formula gives
-    # 147.085 Mpc (0.085% difference, well within data uncertainties).
-    _RD_FID    = 147.08515  # Mpc — rd_sound_horizon(H0=67.36, Om=0.3152, Ob=0.04930)
-    _C_LIGHT   = 299792.458 # km/s
 
     # ShapeFit slope parameters (arXiv:2404.07283 eq. 3.19)
     _A_SF      = 0.6        # amplitude parameter
     _KP_H_MPC  = 0.03       # pivot scale [h/Mpc]
 
-    # HDF5 file names (FS-only: spectrum-poles-rotated, no bao-recon suffix)
+    # HDF5 file names. %2Bbao-recon: the vector is ShapeFit + reconstructed
+    # BAO, so it must not be combined with BAO_DESI_DR1/DR2.
     _H5_FILES = {
         'BGS':      'likelihood_shapefit_spectrum-poles-rotated%2Bbao-recon_syst-rotation-hod-photo_BGS_BRIGHT-21.5_GCcomb_z0.1-0.4_thetacut0.05.h5',
         'LRG1':     'likelihood_shapefit_spectrum-poles-rotated%2Bbao-recon_syst-rotation-hod-photo_LRG_GCcomb_z0.4-0.6_thetacut0.05.h5',
@@ -121,56 +114,34 @@ class FSDESILikelihood:
 
     # ── Fiducial cosmology (pre-computed once) ────────────────────
 
+    def fiducial_cosmology(self):
+        """DESI DR1 fiducial flat LCDM, with the same H(z) as the models."""
+        H0 = self._H0_FID
+        h2 = (H0 / 100.0)**2
+        Om = self._OM_FID - SUM_M_FID / 93.14 / h2       # cdm + baryons
+
+        def H(z):
+            light, light0 = light_species(z, {"H0": H0})
+            return H0 * np.sqrt(Om*(1+z)**3 + light + 1.0 - Om - light0)
+
+        cosmo = GenericCosmology(H, H0=H0, Omega_m=Om, Omega_b=self._OB_FID,
+                                 sigma8_0=self._S8_FID)
+        cosmo._build_distance_cache(4.0)                 # same grid as the engine
+        return cosmo
+
     def _build_fiducial(self):
         """
-        Compute DM_fid, DH_fid, DV_fid, fsigma8_fid, m_fid at each z_eff.
-        Uses the DESI DR1 fiducial flat ΛCDM cosmology.
-        All fiducial distances are computed from the same numerical grid
-        so that theory ratios = 1 exactly at the fiducial cosmology.
+        Fiducial distances, fsigma8, r_d and m at each z_eff. They come from
+        the same code as the theory, so all ratios are 1 at the fiducial.
         """
-        H0 = self._H0_FID; Om = self._OM_FID; Or = self._OR_FID
-        OL = 1.0 - Om - Or; c = self._C_LIGHT
-
-        def H(z): return H0*np.sqrt(Om*(1+z)**3 + Or*(1+z)**4 + OL)
-
-        # Comoving distance grid
-        zg  = np.linspace(0.0, 4.0, 100_000)
-        Hg  = np.array([H(z) for z in zg])
-        chi = cumulative_trapezoid(c/Hg, zg, initial=0.0)
-        self._chi_fid = interp1d(zg, chi)
-
-        # Growth ODE
-        a_ini = 1.0/(1.0 + 50.0)
-        ag    = np.logspace(np.log10(a_ini), 0.0, 500)
-
-        def ode(a, y):
-            D, dD = y; z = 1.0/a - 1.0; Hv = H(z)
-            Om_a  = Om*(1+z)**3*(H0/Hv)**2
-            return [dD, -(3.0/a - 1.5*Om_a/a)*dD + 1.5*Om_a*D/a**2]
-
-        sol = solve_ivp(ode, [a_ini, 1.0], [a_ini, 1.0], t_eval=ag,
-                        method='DOP853', rtol=1e-8, atol=1e-10)
-        D = sol.y[0]/sol.y[0][-1]
-        f = ag * sol.y[1] / sol.y[0]
-        zg2 = (1.0/ag - 1.0)[::-1]
-        self._D_fid = interp1d(zg2, D[::-1], bounds_error=False,
-                               fill_value=(D[0], D[-1]))
-        self._f_fid = interp1d(zg2, f[::-1], bounds_error=False,
-                               fill_value=(f[0], f[-1]))
-
-        # Store fiducial values at each z_eff
-        s8 = self._S8_FID
-        self._DM_fid  = np.array([float(self._chi_fid(z)) for z in self.z_eff])
-        self._DH_fid  = np.array([c/H(z) for z in self.z_eff])
-        self._DV_fid  = (self._DM_fid**2 * self.z_eff * self._DH_fid)**(1/3)
-        self._fs8_fid = np.array([float(self._f_fid(z))*s8*float(self._D_fid(z))
-                                   for z in self.z_eff])
-
-        # Fiducial dm: slope of T_nw at k_p (s=1 at fiducial)
-        om_fid = self._OM_FID * (self._H0_FID/100.0)**2
-        ob_fid = self._OB_FID * (self._H0_FID/100.0)**2
-        self._m_fid = np.array([
-            self._dm_EH(z, om_fid, ob_fid, s=1.0)
+        cosmo = self.fiducial_cosmology()
+        self._RD_FID  = cosmo.rd_sound_horizon()
+        self._DM_fid  = cosmo.DM(self.z_eff)
+        self._DH_fid  = cosmo.DH(self.z_eff)
+        self._DV_fid  = cosmo.DV(self.z_eff)
+        self._fs8_fid = cosmo.fsigma8(self.z_eff)
+        self._m_fid   = np.array([
+            self._dm_EH(z, cosmo.omega_m, cosmo.omega_b, s=1.0)
             for z in self.z_eff
         ])
 

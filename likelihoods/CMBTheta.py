@@ -6,14 +6,15 @@
 # Observable vector: (R, l_a, omega_b h^2)
 #
 # R          = 100 sqrt(omega_m h^2) D_M(z*) / c   [shift parameter]
-# l_a        = pi  D_M(z*) / r_s                   [acoustic scale]
+#              omega_m h^2 = cdm + baryons + sum(m_nu)/93.14 eV
+# l_a        = pi  D_M(z*) / r_s(z*)               [acoustic scale]
 # omega_b h^2                                       [physical baryon density]
 #
-# r_s = 144.43 Mpc is fixed — it is part of the data product from
-# arXiv:2502.07185, derived from the full Planck 2018 CMB analysis.
-# It must NOT be replaced by rd_sound_horizon() or any other formula,
-# as that would change the definition of l_a and break consistency
-# with the data vector.
+# with z* = 1090 fixed, as in the compression. r_s = r_s(z*) is integrated
+# for each cosmology, so H(z) must include photons and neutrinos.
+#
+# The vector was derived with sum(m_nu) = 0.06 eV and only knows the total
+# matter density: do not use it to constrain sum(m_nu).
 # ============================================================
 
 import numpy as np
@@ -22,9 +23,6 @@ class CMBThetaLikelihood:
     """
     Compressed CMB likelihood
     """
-
-    # Sound horizon 
-    RS_STAR = 144.43   # Mpc
 
     # Redshift of last scattering
     Z_STAR = 1090.0
@@ -56,11 +54,11 @@ class CMBThetaLikelihood:
         """
         DM         = cosmo.DM(self.Z_STAR)
         h          = cosmo.H0 / 100.0
-        omega_m_h2 = cosmo.omega_m
+        omega_m_h2 = cosmo.omega_m + cosmo.omega_nu    # cdm + b + massive nu
         omega_b_h2 = cosmo.Omega_b * h**2
 
         R  = 100.0 * np.sqrt(omega_m_h2) * DM / self.C_LIGHT
-        la = np.pi * DM / self.RS_STAR
+        la = np.pi * DM / cosmo.sound_horizon(self.Z_STAR)
 
         return np.array([R, la, omega_b_h2])
 
@@ -86,7 +84,7 @@ class CMBThetaLikelihood:
         """Print theory vs data with pulls for debugging."""
         theory = self.get_theory_vector(cosmo)
         labels = ['R', 'l_a', 'omega_b h^2']
-        print(f"CMBTheta (rs = {self.RS_STAR} Mpc fixed):")
+        print(f"CMBTheta (rs = {cosmo.sound_horizon(self.Z_STAR):.2f} Mpc):")
         for lab, th, obs, sig in zip(labels, theory, self.data, self._sigma):
             pull = (th - obs) / sig
             print(f"  {lab:<12}: theory={th:.6f}  data={obs:.6f}  "

@@ -1,0 +1,199 @@
+"""
+Checkpoint / resume and chain output tests for SERTAO.MCMC.
+
+A checkpoint may only be reused by the analysis that created it: same
+priors, data, model and sampler settings.
+
+Run
+---
+    python test_resume.py
+    python -m pytest test_resume.py
+"""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+
+from SERTAO import MCMC
+from SERTAO.engine import LikelihoodEngine
+from theory_models.LCDM import H_model
+
+PRIORS = {"H0": (60.0, 80.0), "Omega_b": (0.03, 0.07)}
+
+
+def H_other(z, p):
+    """Same parameters, different physics."""
+    return 1.01 * H_model(z, p)
+
+
+def _run(out, datasets=("BBN", "CC"), priors=PRIORS, H=H_model, fixed=None,
+         nlive=40, dlogz=1.0, resume=True):
+    engine = LikelihoodEngine(datasets, os.path.join(ROOT, "data"),
+                              fixed_params=fixed)
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        res = MCMC.run_mcmc(engine, H, priors, "T", list(datasets), nlive=nlive,
+                            dlogz=dlogz, output_dir=out, resume=resume)
+    res["stdout"] = text.getvalue()
+    return res
+
+
+def _refused(out, word, **change):
+    """The run must stop, name the difference and leave all files untouched."""
+    read = lambda: {f: open(os.path.join(out, f), "rb").read()
+                    for f in sorted(os.listdir(out))}
+    before = read()
+    try:
+        _run(out, **change)
+    except MCMC.CheckpointMismatch as exc:
+        assert word in str(exc) and "--no-resume" in str(exc), str(exc)
+    else:
+        raise AssertionError(f"checkpoint accepted after changing {change}")
+    assert read() == before, "files modified by a refused run"
+
+
+def test_finished_run_is_reloaded_unchanged():
+    with tempfile.TemporaryDirectory() as out:
+        a, b = _run(out), _run(out)
+        assert a["logZ"] == b["logZ"]
+        assert np.array_equal(a["samples"], b["samples"])
+
+
+def test_changed_configuration_is_refused():
+    with tempfile.TemporaryDirectory() as out:
+        _run(out)
+        _refused(out, "datasets", datasets=("BBN",))
+        _refused(out, "priors", priors={**PRIORS, "H0": (50.0, 80.0)})
+        _refused(out, "priors", priors={**PRIORS, "sigma8": (0.5, 1.0)})
+        _refused(out, "nlive", nlive=60)
+        _refused(out, "likelihood", H=H_other)
+        _refused(out, "likelihood", fixed={"Omega_cdm": 0.24})
+
+
+def test_finished_run_cannot_be_refined_by_resuming():
+    """dynesty does nothing when a finished run is resumed."""
+    with tempfile.TemporaryDirectory() as out:
+        _run(out, dlogz=1.0)
+        _refused(out, "dlogz", dlogz=0.1)
+
+
+def test_no_resume_starts_over():
+    with tempfile.TemporaryDirectory() as out:
+        _run(out)
+        r = _run(out, datasets=("BBN",), resume=False)
+        assert "fresh run" in r["stdout"]
+        assert _run(out, datasets=("BBN",))["logZ"] == r["logZ"]
+
+
+def test_interrupted_run_is_continued():
+    """Stop a run half way, as a crash would, and resume it."""
+    with tempfile.TemporaryDirectory() as out:
+        ref = _run(out)
+        sampler = MCMC._new_sampler(
+            MCMC._SERTAOLikelihood(
+                LikelihoodEngine(("BBN", "CC"), os.path.join(ROOT, "data")),
+                PRIORS, H_model),
+            MCMC.UniformPrior(PRIORS), nlive=40)
+        sampler.run_nested(maxiter=60, add_live=False, print_progress=False)
+        partial = np.array(sampler.results.samples)
+        path = os.path.join(out, "T_checkpoint_rank0.pkl")
+        sampler.save(path)
+
+        _refused(out, "datasets", datasets=("BBN",))
+        r = _run(out, dlogz=0.5)          # dlogz may change if not finished
+        assert "resuming" in r["stdout"]
+        assert len(r["samples"]) > len(partial)
+        assert np.array_equal(r["samples"][:60], partial[:60])
+        assert abs(r["logZ"] - ref["logZ"]) < 5 * (r["logZerr"] + ref["logZerr"])
+
+
+def test_unreadable_checkpoint_is_not_overwritten():
+    """It may be a finished run saved by another version of the code."""
+    with tempfile.TemporaryDirectory() as out:
+        with open(os.path.join(out, "T_checkpoint_rank0.pkl"), "wb") as f:
+            f.write(b"not a pickle")
+        _refused(out, "cannot be read")
+        assert "fresh run" in _run(out, resume=False)["stdout"]
+
+
+CALLS = []
+
+
+def _pre_check(p):
+    CALLS.append(p["H0"])
+    return p["H0"] > 70.0
+
+
+def test_run_script_uses_the_model_pre_check():
+    import types
+    import run
+    model = types.ModuleType("theory_models.fake_model")
+    model.DATASETS, model.PRIORS, model.H_model = ["BBN", "CC"], PRIORS, H_model
+    model.pre_check, model.ANALYSIS_NAME = _pre_check, "T"
+    sys.modules[model.__name__] = model
+    argv = sys.argv
+    with tempfile.TemporaryDirectory() as out:
+        try:
+            sys.argv = ["run.py", "--model", "fake_model", "--nlive", "40",
+                        "--dlogz", "1", "--output", out]
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.main()
+        finally:
+            sys.argv = argv
+            del sys.modules[model.__name__]
+        assert CALLS, "pre_check was never called"
+        chain = np.loadtxt(os.path.join(out, "T_1.txt"))
+        good = chain[:, 1] < 1e10          # -ln L of a rejected point is 1e300
+        assert good.any() and np.all(chain[good, 2] > 70.0)
+
+
+def test_leftover_chains_of_a_larger_run_are_reported():
+    with tempfile.TemporaryDirectory() as out:
+        open(os.path.join(out, "T_3.txt"), "w").close()
+        assert "T_3.txt" in _run(out)["stdout"]
+        assert os.path.exists(os.path.join(out, "T_3.txt"))
+
+
+def H_partial(z, p):
+    """LCDM without a solution for H0 < 65."""
+    return H_model(z, p) if p["H0"] > 65.0 else np.full(np.shape(z), np.nan)
+
+
+def test_getdist_reads_the_chains_correctly():
+    """Best fit, chi2, means and prior ranges as seen by GetDist, with
+    rejected points (logL = -inf) in the chain."""
+    from getdist import loadMCSamples
+    priors = {"H0": (np.float64(60.0), 80), "Omega_b": (0.03, 0.07)}
+    with tempfile.TemporaryDirectory() as out:
+        r = _run(out, H=H_partial, priors=priors)
+        assert np.any(r["loglikes"] < -1e10), "no rejected point in the chain"
+        with contextlib.redirect_stdout(io.StringIO()):
+            g = loadMCSamples(os.path.join(out, "T"), no_cache=True)
+        best  = int(np.argmax(r["loglikes"]))
+        stats = g.getLikeStats()
+        assert np.isclose(stats.logLike_sample, -r["loglikes"][best], rtol=1e-6)
+        for i, (name, (lo, hi)) in enumerate(priors.items()):
+            assert np.isclose(stats.parWithName(name).bestfit_sample,
+                              r["samples"][best, i], rtol=1e-6), name
+            assert np.isclose(g.mean(name), np.average(r["samples"][:, i],
+                                                       weights=r["weights"]), rtol=1e-5)
+            assert (g.ranges.getLower(name), g.ranges.getUpper(name)) == (lo, hi), name
+
+
+if __name__ == "__main__":
+    fails = 0
+    tests = [(k, v) for k, v in list(globals().items()) if k.startswith("test_")]
+    for name, fn in tests:
+        try:
+            fn(); print(f"  PASS  {name}")
+        except Exception as e:
+            fails += 1; print(f"  FAIL  {name}  -> {type(e).__name__}: {e}")
+    print(f"\n  {len(tests)} tests, {fails} failed")
+    sys.exit(bool(fails))

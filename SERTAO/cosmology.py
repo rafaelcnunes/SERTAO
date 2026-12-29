@@ -1,13 +1,21 @@
 import numpy as np
-from scipy.integrate import cumulative_trapezoid, solve_ivp
-from scipy.interpolate import interp1d
+from scipy.integrate import cumulative_trapezoid
+from scipy.interpolate import CubicSpline
+
+from SERTAO.neutrinos import NEFF_FID, OMEGA_GAMMA_H2, SUM_M_FID
 
 # Planck 2018 baryon density 
 _OMEGA_B_PLANCK = 0.04930
 
+_GAUSS_LEGENDRE = np.polynomial.legendre.leggauss(64)
+
 class GenericCosmology:
     """
     Generic cosmological class.
+
+    Omega_m is cold dark matter + baryons. Massive neutrinos enter through
+    H(z); omega_nu = sum(m_nu)/93.14 eV is their non-relativistic density
+    today, needed only by the compressed CMB likelihood.
     """
 
     c       = 299792.458   # km/s
@@ -27,6 +35,7 @@ class GenericCosmology:
         Omega_b=None,
         sigma8_0=0.8,
         Neff=3.044,
+        omega_nu=0.0,
     ):
         if not callable(H_of_z):
             raise TypeError("H_of_z must be a callable H(z) in km/s/Mpc.")
@@ -44,6 +53,7 @@ class GenericCosmology:
 
         self.omega_m = self.Omega_m * self.h**2
         self.omega_b = self.Omega_b * self.h**2
+        self.omega_nu = omega_nu
 
         # Internal caches — populated on first use
         self._distance_cache = None
@@ -52,6 +62,16 @@ class GenericCosmology:
     # ======================================================
     # Distance cache — two-segment grid
     # ======================================================
+
+    def _H_grid(self, z):
+        """H on an array of z; falls back to a loop if H only takes scalars."""
+        try:
+            H = np.asarray(self.H(z), dtype=float)
+            if H.shape == z.shape:
+                return H
+        except (TypeError, ValueError):
+            pass
+        return np.array([self.H(zi) for zi in z], dtype=float)
 
     def _build_distance_cache(self, z_max):
         """
@@ -72,7 +92,7 @@ class GenericCosmology:
         # --------------------------------------------------
         z1_max = min(z_max, self.Z_PIVOT)
         z1     = np.linspace(0.0, z1_max, self.NZ_LOW)
-        H1     = np.array([self.H(z) for z in z1], dtype=float)
+        H1     = self._H_grid(z1).copy()
         H1[~np.isfinite(H1)] = np.inf
         Dc1    = cumulative_trapezoid(self.c / H1, z1, initial=0.0)
 
@@ -85,7 +105,7 @@ class GenericCosmology:
             # Segment 2: [Z_PIVOT, z_max]  — sparser, smooth
             # --------------------------------------------------
             z2  = np.linspace(self.Z_PIVOT, z_max, self.NZ_HIGH)
-            H2  = np.array([self.H(z) for z in z2], dtype=float)
+            H2  = self._H_grid(z2).copy()
             H2[~np.isfinite(H2)] = np.inf
             dDc = cumulative_trapezoid(self.c / H2, z2, initial=0.0)
 
@@ -167,108 +187,93 @@ class GenericCosmology:
             * (self.omega_b / 0.02236) ** (-0.13)
         )
 
+    def sound_horizon(self, z):
+        """
+        Comoving sound horizon at z (Mpc):  int_z^inf c_s dz' / H(z').
+
+        H(z) must include photons and neutrinos. With a = 1/(1+z), the
+        integrand c_s / (a^2 H) is smooth down to a = 0.
+        """
+        x, w  = _GAUSS_LEGENDRE
+        a_max = 1.0 / (1.0 + z)
+        a     = 0.5 * a_max * (1.0 + x)
+        R     = 0.75 * self.omega_b / OMEGA_GAMMA_H2 * a      # baryon loading
+        c_s   = self.c / np.sqrt(3.0 * (1.0 + R))
+        H     = self._H_grid(1.0 / a - 1.0)
+        return float(0.5 * a_max * (w @ (c_s / (a**2 * H))))
+
     # ======================================================
     # Linear growth
     # ======================================================
 
-    def _growth_ode(self, a, y):
+    _GROWTH_Z_INI = 100.0
+    _GROWTH_STEPS = 400
+
+    def _precompute_growth_grid(self):
         """
-        Linear growth ODE in scale factor a.
+        Solve the linear growth equation for a smooth (non-clustering)
+        background in GR, with E = H/H0:
 
-        D'' + [3/a + dlnH/dlna / a] D' = 3/2 * Omega_m(a) * D / a^2
+            d/da [a^3 E dD/da] = 3/2 Omega_m D / (a^2 E)
 
-        dlnH/dlna is computed analytically:
-            dlnH/dlna = -3/2 * Omega_m(a)
-        valid for GR with smooth dark energy (no anisotropic stress).
-        This replaces the original central finite-difference stencil,
-        which required three H(z) evaluations per ODE step.
+        In this form dlnH/dlna does not appear, so no assumption is made on
+        the dark energy equation of state or on the radiation content. Only
+        cdm + baryons source the growth. In N = ln a, with P = a^3 E dD/da:
+
+            dD/dN = P / (a^2 E),    dP/dN = 3/2 Omega_m D / (a E),
+            f     = dlnD/dlna = P / (a^2 E D)
+
+        The system is linear, hence a fixed-step RK4 with H evaluated once on
+        the whole grid.
         """
-        D, dD_da = y
-        z = 1.0 / a - 1.0
-        H = self.H(z)
+        n = self._GROWTH_STEPS
+        N = np.linspace(-np.log1p(self._GROWTH_Z_INI), 0.0, 2 * n + 1)
+        a = np.exp(N)
+        E = self._H_grid(1.0 / a - 1.0) / self.H0
+        A = (1.0 / (a**2 * E)).tolist()               # dD/dN = A P
+        B = (1.5 * self.Omega_m / (a * E)).tolist()   # dP/dN = B D
+        h = N[2] - N[0]
 
-        Omega_m_a  = self.Omega_m * (1.0 + z)**3 * (self.H0 / H)**2
-        dlnH_dlnA  = -1.5 * Omega_m_a          # exact for smooth DE in GR
+        # Growing mode, f ~ Omega_m(a)^0.55
+        Om_ini = self.Omega_m / (a[0]**3 * E[0]**2)
+        D, P   = a[0], a[0] * Om_ini**0.55 * a[0]**2 * E[0]
 
-        d2D_da2 = (
-            -(3.0 / a + dlnH_dlnA / a) * dD_da
-            + 1.5 * Omega_m_a * D / a**2
-        )
+        Ds, Ps = [D], [P]
+        for i in range(0, 2 * n, 2):
+            A0, A1, A2 = A[i:i + 3]
+            B0, B1, B2 = B[i:i + 3]
+            d1, p1 = A0 * P,                  B0 * D
+            d2, p2 = A1 * (P + 0.5 * h * p1), B1 * (D + 0.5 * h * d1)
+            d3, p3 = A1 * (P + 0.5 * h * p2), B1 * (D + 0.5 * h * d2)
+            d4, p4 = A2 * (P + h * p3),       B2 * (D + h * d3)
+            D += h * (d1 + 2 * d2 + 2 * d3 + d4) / 6
+            P += h * (p1 + 2 * p2 + 2 * p3 + p4) / 6
+            Ds.append(D)
+            Ps.append(P)
 
-        return [dD_da, d2D_da2]
+        D, P = np.array(Ds), np.array(Ps)
+        f    = P * np.array(A[::2]) / D
+        if not (np.all(np.isfinite(D)) and np.all(np.isfinite(f))):
+            self._D_interp = self._f_interp = lambda N: np.full(np.shape(N), np.nan)
+            return
+        self._D_interp = CubicSpline(N[::2], D / D[-1])
+        self._f_interp = CubicSpline(N[::2], f)
 
-    def _precompute_growth_grid(self, z_max=5.0, n_points=300):
-        """
-        Solve the growth ODE once and build interpolators for D(z) and f(z).
-
-        Initial condition: deep matter domination at a_ini = 1/(1+50),
-        where D ~ a to better than 10^{-5}. Using z_max as the lower
-        boundary (the original choice) is less accurate when z_max < 50
-        because the matter-dominated attractor is not yet established.
-        """
-        A_INI_Z = 50.0                         # start well in matter domination
-        a_ini   = 1.0 / (1.0 + A_INI_Z)
-        a_max   = 1.0
-
-        a_grid  = np.logspace(np.log10(a_ini), 0.0, n_points)
-        y0      = [a_ini, 1.0]                 # D ~ a, dD/da ~ 1 in MD
-
-        sol = solve_ivp(
-            self._growth_ode,
-            [a_ini, a_max],
-            y0,
-            t_eval=a_grid,
-            method="DOP853",
-            rtol=1e-8,
-            atol=1e-10,
-        )
-
-        D      = sol.y[0]
-        dD_da  = sol.y[1]
-
-        # Normalise so D(z=0) = 1
-        D0     = D[-1]
-        D     /= D0
-        dD_da /= D0
-
-        # Growth rate f = d ln D / d ln a = a/D * dD/da
-        f = a_grid * dD_da / D
-
-        # z is decreasing as a increases: reverse so z is monotonically
-        # increasing for interp1d.
-        z_grid = 1.0 / a_grid - 1.0        # z_grid[0] = A_INI_Z, z_grid[-1] = 0
-
-        z_asc = z_grid[::-1]               # 0 → z_max
-        D_asc = D[::-1]
-        f_asc = f[::-1]
-
-        # fill_value: for z < 0 return D(0)=1; for z > z_max return D(z_max)
-        # (the original tuple was inverted after the [::-1] reversal)
-        self._D_interp = interp1d(
-            z_asc, D_asc,
-            kind="cubic",
-            bounds_error=False,
-            fill_value=(D_asc[0], D_asc[-1]),   # (left=z→0, right=z→large)
-        )
-
-        self._f_interp = interp1d(
-            z_asc, f_asc,
-            kind="cubic",
-            bounds_error=False,
-            fill_value=(f_asc[0], f_asc[-1]),
-        )
+    def _growth_N(self, z):
+        """ln a, clipped to the range covered by the growth solution."""
+        if not hasattr(self, "_D_interp"):
+            self._precompute_growth_grid()
+        return -np.log1p(np.clip(z, 0.0, self._GROWTH_Z_INI))
 
     def growth_factor(self, z):
         """Linear growth factor D(z), normalised to D(z=0) = 1."""
-        if not hasattr(self, "_D_interp"):
-            self._precompute_growth_grid()
-        return self._D_interp(z)
+        N = self._growth_N(z)
+        return self._D_interp(N)
 
     def growth_rate(self, z):
         """Linear growth rate f(z) = d ln D / d ln a."""
-        if not hasattr(self, "_f_interp"):
-            self._precompute_growth_grid()
-        return self._f_interp(z)
+        N = self._growth_N(z)
+        return self._f_interp(N)
 
     def sigma8(self, z):
         """sigma8(z) = sigma8_0 * D(z)."""
@@ -293,81 +298,21 @@ class GenericCosmology:
 
 class ScalarFieldCosmology(GenericCosmology):
     """
-    Cosmology driven by a quintessence scalar field.
+    GenericCosmology interface (distances, growth, r_d) for a solved
+    SERTAO.scalar_field.Quintessence, from which H0, Omega_m and the neutrino
+    parameters are taken.
 
-    Wraps a solved QuintessenceDynamics object and provides the
-    full GenericCosmology interface (distances, growth, sigma8).
-
-    Parameters
-    ----------
-    scalar_solver : QuintessenceDynamics
-        A solved dynamics object (solve() must have been called).
-    H0 : float
-        Hubble constant [km/s/Mpc].
-    Omega_m : float
-        Total matter density parameter (cdm + baryon).
-    Omega_b : float, optional
-        Baryon density parameter.
-    sigma8_0 : float
-        sigma8 at z=0.
-    Neff : float
-        Effective number of relativistic species.
-
-    Notes
-    -----
-    The growth ODE uses dlnH/dlna ≈ −3/2 Omega_m(a), which is
-    exact for smooth dark energy in GR.  For quintessence the full
-    expression includes a correction Omega_phi*(1+w_phi)/2, which
-    is negligible when |1+w_phi| ≪ 1 (thawing models near w≈−1)
-    but can reach ~5% for fast-rolling fields (large λ).
+    The field does not cluster, so growth only depends on H(z).
     """
 
-    # Photon density today (Fixsen 2009)
-    _OMEGA_GAMMA_H2 = 2.469e-5
-
-    def __init__(
-        self,
-        scalar_solver,
-        H0,
-        Omega_m,
-        Omega_b=None,
-        sigma8_0=0.8,
-        Neff=3.044,
-    ):
-        self.scalar = scalar_solver
-
-        # Use the cubic interpolator built by QuintessenceDynamics.solve()
-        if not hasattr(scalar_solver, '_Om_interp'):
-            raise RuntimeError(
-                "scalar_solver must be a QuintessenceDynamics instance "
-                "with solve() already called."
-            )
-
-        h        = H0 / 100.0
-        Omega_r  = self._OMEGA_GAMMA_H2 / h**2
-
-        def H_of_z(z):
-            # Evaluate Omega_phi — works for both scalar and array z
-            Omega_phi = scalar_solver._Om_interp(z)
-
-            # Guard tiny negatives (numerical noise near zero)
-            Omega_phi = np.maximum(Omega_phi, 0.0)
-
-            H2 = (
-                Omega_m  * (1.0 + z)**3   # matter
-                + Omega_r * (1.0 + z)**4   # radiation 
-                + Omega_phi                # quintessence
-            )
-
-            if np.ndim(H2) == 0:
-                return np.nan if H2 <= 0.0 else H0 * np.sqrt(H2)
-            return H0 * np.sqrt(np.where(H2 > 0.0, H2, np.nan))
-
+    def __init__(self, scalar, Omega_b=None, sigma8_0=0.8):
+        self.scalar = scalar
         super().__init__(
-            H_of_z=H_of_z,
-            H0=H0,
-            Omega_m=Omega_m,
+            H_of_z=scalar.H,
+            H0=scalar.H0,
+            Omega_m=scalar.Omega_m,
             Omega_b=Omega_b,
             sigma8_0=sigma8_0,
-            Neff=Neff,
+            Neff=scalar.p.get("Neff", NEFF_FID),
+            omega_nu=scalar.p.get("sum_m", SUM_M_FID) / 93.14,
         )

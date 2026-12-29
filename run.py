@@ -18,13 +18,15 @@ Arguments
 --nlive     Number of live points (default: from model or 300)
 --dlogz     Stopping criterion on Δ log Z (default: 0.1)
 --output    Output directory for chains (default: chains/)
---no-resume Start fresh even if a checkpoint exists
+--no-resume Start fresh even if a checkpoint exists. A checkpoint created by a
+            different configuration is refused unless this is given.
 --debug     Print which dataset rejected a point
 
 Adding a new model
 ------------------
 1. Create  theory_models/my_model.py  with:
        DATASETS, PRIORS, H_model, ANALYSIS_NAME
+   Optional: NLIVE, FIXED_PARAMS, pre_check(p) -> bool (False rejects p)
 2. Run:
        python run.py --model my_model
 """
@@ -110,26 +112,31 @@ def main():
 
     # ── Engine and MCMC ──────────────────────────────────────────
     from SERTAO.engine import LikelihoodEngine
-    from SERTAO.MCMC   import run_mcmc
+    from SERTAO.MCMC   import CheckpointMismatch, run_mcmc
 
     engine = LikelihoodEngine(
         datasets=datasets,
         data_dir=os.path.join(_HERE, "data"),
         use_cache=True,
+        fixed_params=getattr(model, "FIXED_PARAMS", None),
     )
 
-    run_mcmc(
-        engine        = engine,
-        H_model       = H_model,
-        priors        = priors,
-        analysis_name = analysis_name,
-        datasets      = datasets,
-        nlive         = nlive,
-        dlogz         = args.dlogz,
-        output_dir    = args.output,
-        resume        = not args.no_resume,
-        debug         = args.debug,
-    )
+    try:
+        run_mcmc(
+            engine        = engine,
+            H_model       = H_model,
+            priors        = priors,
+            analysis_name = analysis_name,
+            datasets      = datasets,
+            nlive         = nlive,
+            dlogz         = args.dlogz,
+            output_dir    = args.output,
+            resume        = not args.no_resume,
+            pre_check     = getattr(model, "pre_check", None),
+            debug         = args.debug,
+        )
+    except CheckpointMismatch as exc:
+        sys.exit(f"\n  [SERTAO] Not resuming: {exc}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,14 @@
+# DESI DR1 BAO, arXiv:2404.03002, Table 1
+# z  value  quantity
+0.295 7.93 DV_over_rs
+0.510 13.62 DM_over_rs
+0.510 20.98 DH_over_rs
+0.706 16.85 DM_over_rs
+0.706 20.08 DH_over_rs
+0.930 21.71 DM_over_rs
+0.930 17.88 DH_over_rs
+1.317 27.79 DM_over_rs
+1.317 13.82 DH_over_rs
+1.491 26.07 DV_over_rs
+2.330 39.71 DM_over_rs
+2.330 8.52 DH_over_rs

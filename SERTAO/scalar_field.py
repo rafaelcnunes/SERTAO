@@ -1,316 +1,243 @@
 """
-SERTAO/scalar_field.py
-----------------------
-Quintessence scalar field dynamics using autonomous variables.
+Quintessence: canonical scalar field with matter, photons and neutrinos.
 
-The canonical quintessence action gives a scalar field φ with
-kinetic energy K = φ̇²/2 and potential V(φ). In a flat FLRW
-background the field obeys:
+With N = ln a, E = H/H0, the field phi in reduced Planck masses and
+q = (dphi/dt) / H0, the Klein-Gordon and Friedmann equations are
 
-    φ̈ + 3Hφ̇ + V,φ = 0
+    dphi/dN = q / E
+    dq/dN   = -3 q - 3 alpha V'(phi) / E
+    E^2     = Omega_m a^-3 + Omega_gamma+nu(a) + q^2/6 + alpha V(phi)
 
-Using the dimensionless phase-space variables (Copeland et al. 1998):
+and the field has, in units of today's critical density,
 
-    x ≡ φ̇ / (√6 H Mpl)       [kinetic fraction  x² = ρ_K/ρ_crit]
-    y ≡ √V / (√3 H Mpl)        [potential fraction y² = ρ_V/ρ_crit]
-    λ ≡ -Mpl V,φ / V            [potential slope]
+    rho = q^2/6 + alpha V,    P = q^2/6 - alpha V,    d rho/dN = -q^2.
 
-and the independent variable N = ln a, the equations of motion become
-the autonomous system implemented in QuintessenceDynamics.equations().
+Thawing initial conditions: Hubble friction holds the field at phi_ini until
+late times, so potentials are parametrised by their initial slope
+lambda = |V'/V|. The amplitude alpha is not free: it is solved for so that the
+universe is flat today, E(z=0) = 1.
 
-The dark energy density parameter is:
-    Ω_φ(N) = x² + y²
-and the equation of state is:
-    w_φ(N) = (x² - y²) / (x² + y²)
+Not every (lambda, potential) has a solution. For steep potentials the field
+rolls down before it can dominate, and Omega_phi today has a maximum below the
+required value. Much larger amplitudes can reach it again after the field has
+crossed the minimum of V and oscillates; that is no longer a thawing dark
+energy and is not considered a solution here.
 
-Supported potentials
---------------------
-ExponentialPotential  V ∝ exp(-λφ)     → Γ = 1          (tracker)
-PowerLawPotential     V ∝ φⁿ           → Γ = (n-1)/n    (thawing)
-PNGBPotential         V ∝ 1+cos(φ/f)  → Γ ≈ 1 - 1/λ²  (pseudo-NGB)
-
-Adding a new potential: subclass GenericPotential and implement Gamma(λ).
+New potential: subclass Potential, set `lam` and `phi_ini`, and return
+(V, V') from __call__, with V(phi_ini) = 1.
 """
 
+import math
+
 import numpy as np
-from scipy.integrate import solve_ivp
-from scipy.interpolate import interp1d
+from scipy.interpolate import CubicHermiteSpline
+
+from SERTAO.neutrinos import light_species
 
 
-# ──────────────────────────────────────────────────────────────
-# Potentials
-# ──────────────────────────────────────────────────────────────
+# ── Potentials ────────────────────────────────────────────────────
 
-class GenericPotential:
-    """
-    Base class for quintessence potentials.
+class Potential:
+    """V(phi), with V(phi_ini) = 1 and |V'(phi_ini)| = lam."""
 
-    Subclasses must implement Gamma(lam), which encodes the shape:
+    def __init__(self, lam, phi_ini):
+        if not lam > 0.0:
+            raise ValueError(f"The initial slope must be > 0, got {lam}")
+        self.lam     = float(lam)
+        self.phi_ini = float(phi_ini)
 
-        Γ(λ) = V · V,φφ / (V,φ)²
-
-    The evolution of λ along the field trajectory is:
-
-        dλ/dN = -√6 λ² (Γ - 1) x
-
-    Limits:
-        Γ = 1        → λ is constant (exponential potential)
-        Γ > 1        → λ grows with time (freezing models)
-        Γ < 1        → λ decays with time (thawing models)
-    """
-
-    def Gamma(self, lam):
+    def __call__(self, phi):
+        """Return (V, dV/dphi)."""
         raise NotImplementedError
 
 
-class ExponentialPotential(GenericPotential):
-    """
-    V(φ) = V₀ exp(−λφ/Mpl)
+class ExponentialPotential(Potential):
+    """V ∝ exp(-lam phi). The slope is constant."""
 
-    Γ = 1 exactly → λ is constant → autonomous system reduces to 2D.
-    Admits attractor (tracker) solutions for λ² < 3(1+w_bg).
-    """
+    def __init__(self, lam):
+        super().__init__(lam, 0.0)
 
-    def Gamma(self, lam):
-        return 1.0
+    def __call__(self, phi):
+        V = math.exp(-self.lam * phi)
+        return V, -self.lam * V
 
 
-class PowerLawPotential(GenericPotential):
-    """
-    V(φ) = V₀ (φ/Mpl)ⁿ
+class PowerLawPotential(Potential):
+    """V ∝ |phi|^n, n > 1. The field starts at phi = n/lam and rolls to 0."""
 
-    Γ = (n−1)/n  (constant, independent of λ).
-    Thawing model: field is frozen at high z, rolls at late times.
-    """
-
-    def __init__(self, n=2.0):
-        if n <= 1.0:
-            raise ValueError(f"PowerLawPotential requires n > 1, got n={n}")
+    def __init__(self, n, lam):
+        if not n > 1.0:
+            raise ValueError(f"PowerLawPotential requires n > 1, got {n}")
         self.n = float(n)
+        super().__init__(lam, n / lam if lam else 0.0)
 
-    def Gamma(self, lam):
-        return (self.n - 1.0) / self.n
+    def __call__(self, phi):
+        x = abs(phi) / self.phi_ini
+        d = self.lam * x**(self.n - 1.0)
+        return x**self.n, math.copysign(d, phi)
 
 
-class PNGBPotential(GenericPotential):
+class PNGBPotential(Potential):
+    """V ∝ 1 + cos(phi/f)  (pseudo-Nambu-Goldstone boson)."""
+
+    def __init__(self, f, lam):
+        if not f > 0.0:
+            raise ValueError(f"PNGBPotential requires f > 0, got {f}")
+        self.f = float(f)
+        super().__init__(lam, 2.0 * f * math.atan(lam * f))
+        self._norm = 1.0 / (1.0 + math.cos(self.phi_ini / f))
+
+    def __call__(self, phi):
+        t = phi / self.f
+        return (self._norm * (1.0 + math.cos(t)),
+                -self._norm * math.sin(t) / self.f)
+
+
+# ── Background solution ───────────────────────────────────────────
+
+class Quintessence:
     """
-    V(φ) = V₀ [1 + cos(φ/f)]   (pseudo-Nambu-Goldstone boson)
-
-    Γ ≈ 1 − 1/λ²  (standard approximation in the literature).
-
-    Warning: Γ diverges as λ → 0. A guard λ_min = 0.1 is
-    applied automatically to avoid numerical blow-up.
-    """
-
-    _LAM_MIN = 0.1   # below this Gamma becomes very negative → unstable
-
-    def Gamma(self, lam):
-        if abs(lam) < self._LAM_MIN:
-            # Use L'Hôpital-style limit: Gamma → 0 as λ→0 for this approximation
-            lam = np.sign(lam) * self._LAM_MIN if lam != 0 else self._LAM_MIN
-        return 1.0 - 1.0 / lam**2
-
-
-# ──────────────────────────────────────────────────────────────
-# Quintessence dynamics
-# ──────────────────────────────────────────────────────────────
-
-class QuintessenceDynamics:
-    """
-    Solves the quintessence autonomous system (x, y, λ) as a
-    function of e-folds N = ln a.
-
-    Variables
-    ---------
-    x = φ̇ / (√6 H Mpl)     kinetic energy fraction  (x² = Ω_K)
-    y = √V  / (√3 H Mpl)    potential energy fraction (y² = Ω_V)
-    λ = −Mpl V,φ / V         field slope
-
-    The flat-universe constraint is automatically satisfied by
-    the dynamical system: Ω_φ = x²+y² ≤ 1, and the matter/radiation
-    contributions fill the remainder (tracked by the background).
-
-    Equations (Copeland, Liddle & Wands 1998, eqs 17-19)
-    -----------------------------------------------------
-    dx/dN = −3x + λ√(3/2) y² + (3/2)x(1 + x² − y²)
-    dy/dN = −λ√(3/2) xy   + (3/2)y(1 + x² − y²)
-    dλ/dN = −√6 λ²(Γ−1) x
+    Flat universe with a quintessence field.
 
     Parameters
     ----------
-    potential : GenericPotential
-        The quintessence potential (provides Gamma).
-    Mpl : float
-        Reduced Planck mass (default 1 in units where 8πG=1).
+    potential : Potential
+    p : dict with H0, Omega_cdm, Omega_b and optionally sum_m, Neff
+    nu_config : neutrino mass configuration (see SERTAO.neutrinos)
+
+    H(z) is accurate to 1e-5 over the priors of theory_models/scalar_field_run,
+    and to 2e-4 for exponentials with lam ~ 1.9, where alpha can be > 100.
+
+    Raises ValueError if no amplitude of the potential gives a flat universe,
+    e.g. when the potential is so steep that the field never dominates.
     """
 
-    def __init__(self, potential, Mpl=1.0):
+    _Z_INI = 100.0    # rho_phi/rho_m ~ 1e-6: the field is still frozen
+    _STEPS = 100
+    _TOL   = 1e-11    # on Omega_phi today
+
+    def __init__(self, potential, p, nu_config="single"):
         self.potential = potential
-        self.Mpl       = Mpl
-        self._solved   = False
+        self.p         = dict(p)
+        self.nu_config = nu_config
+        self.H0        = p["H0"]
+        self.Omega_m   = p["Omega_cdm"] + p["Omega_b"]
 
-    # ── ODE right-hand side ──────────────────────────────────
+        self._target = float(1.0 - self.Omega_m
+                             - light_species(0.0, p, nu_config)[1])
+        if not self._target > 0.0:
+            raise ValueError("No dark energy left in a flat universe: "
+                             f"Omega_phi = {self._target:.4f}")
 
-    def equations(self, N, Y):
-        x, y, lam = Y
+        # Matter + radiation at the nodes and midpoints of the RK4 steps
+        self._N  = np.linspace(-math.log1p(self._Z_INI), 0.0, 2 * self._STEPS + 1)
+        self._bg = self._matter_radiation(np.expm1(-self._N)).tolist()
 
-        Gamma = self.potential.Gamma(lam)
+        self.alpha = self._find_amplitude()
+        phi, q = map(np.array, self._integrate(self.alpha))
+        V, dV  = np.array([potential(x) for x in phi]).T
+        if np.any(dV * dV[0] <= 0.0):
+            raise ValueError("Flatness is only reached after the field has "
+                             "crossed the minimum of the potential")
+        self._interpolate(phi, q, V, dV)
 
-        # Guard: keep x, y physical
-        # Ω_φ = x²+y² must not exceed 1 significantly
-        Omega_phi = x**2 + y**2
-        if Omega_phi > 1.0 + 1e-6:
-            # Return strong damping to push back into physical region
-            return [-10*x, -10*y, 0.0]
+    # ── Solution ──────────────────────────────────────────────────
 
-        # Standard equations (Copeland et al. 1998)
-        sqrt6 = np.sqrt(6.0)
-        sq3o2 = np.sqrt(1.5)
+    def _matter_radiation(self, z):
+        return (self.Omega_m * (1.0 + z)**3
+                + light_species(z, self.p, self.nu_config)[0])
 
-        factor = 1.5 * (1.0 + x**2 - y**2)
+    def _integrate(self, alpha):
+        """RK4 from z = _Z_INI to today. Returns the lists phi, q."""
+        pot, bg, sqrt = self.potential, self._bg, math.sqrt
+        h = self._N[2] - self._N[0]
 
-        dx   = -3.0*x + lam*sq3o2*y**2 + x*factor
-        dy   = -lam*sq3o2*x*y          + y*factor
-        dlam = -sqrt6 * lam**2 * (Gamma - 1.0) * x
+        def rhs(phi, q, rho):
+            V, dV = pot(phi)
+            E = sqrt(rho + q * q / 6.0 + alpha * V)
+            return q / E, -3.0 * (q + alpha * dV / E)
 
-        return [dx, dy, dlam]
+        # Slow-roll solution in matter domination, q ∝ a^(3/2)
+        phi = pot.phi_ini
+        q   = -2.0 / 3.0 * alpha * pot(phi)[1] / sqrt(bg[0])
+        phis, qs = [phi], [q]
+        for i in range(0, 2 * self._STEPS, 2):
+            f1, g1 = rhs(phi, q, bg[i])
+            f2, g2 = rhs(phi + 0.5 * h * f1, q + 0.5 * h * g1, bg[i + 1])
+            f3, g3 = rhs(phi + 0.5 * h * f2, q + 0.5 * h * g2, bg[i + 1])
+            f4, g4 = rhs(phi + h * f3, q + h * g3, bg[i + 2])
+            phi += h * (f1 + 2.0 * (f2 + f3) + f4) / 6.0
+            q   += h * (g1 + 2.0 * (g2 + g3) + g4) / 6.0
+            phis.append(phi)
+            qs.append(q)
+        return phis, qs
 
-    # ── Solve ────────────────────────────────────────────────
+    def _excess(self, alpha):
+        """Omega_phi today minus the value required by flatness."""
+        phi, q = self._integrate(alpha)
+        return q[-1]**2 / 6.0 + alpha * self.potential(phi[-1])[0] - self._target
 
-    def solve(
-        self,
-        N_ini=-7.0,
-        N_fin=0.0,
-        x_ini=1e-8,
-        y_ini=1e-5,
-        lam_ini=0.5,
-        npts=500,
-        rtol=1e-8,
-        atol=1e-10,
-    ):
+    def _find_amplitude(self):
         """
-        Integrate the quintessence ODE from N_ini to N_fin.
+        Smallest alpha with Omega_phi(z=0) equal to the target.
 
-        Default initial conditions place the field deep in the
-        matter-dominated era (N_ini = −7 → z ≈ 1095) where the
-        field is nearly frozen (x ≪ 1, y ≪ 1).
-
-        Parameters
-        ----------
-        N_ini : float    Start e-fold (default -7, z ≈ 1095)
-        N_fin : float    End e-fold   (default  0, z = 0)
-        x_ini : float    Initial kinetic fraction
-        y_ini : float    Initial potential fraction
-        lam_ini : float  Initial slope parameter λ
-        npts  : int      Number of output points (default 500)
-        rtol, atol : float  ODE tolerances
-
-        Returns
-        -------
-        sol : OdeResult  (scipy)
+        The energy density only decreases, so alpha >= target. The excess is
+        concave in alpha up to its root or maximum (checked numerically for
+        the potentials above), hence secant steps from below approach the root
+        without crossing it. If there is no root they stop at a slope <= 0 or
+        jump to the oscillating branch, which __init__ rejects.
         """
-        N_eval = np.linspace(N_ini, N_fin, npts)
+        a0, a1 = 0.99 * self._target, self._target
+        g0, g1 = self._excess(a0), self._excess(a1)
+        try:
+            for _ in range(60):
+                if abs(g1) < self._TOL:
+                    return a1
+                slope = (g1 - g0) / (a1 - a0)
+                if not slope > 0.0:
+                    break
+                a0, g0 = a1, g1
+                a1 -= g1 / slope
+                g1  = self._excess(a1)
+        except OverflowError:       # nearly flat slope: a1 out of range
+            pass
+        raise ValueError("The field cannot reach the dark energy density "
+                         "required by flatness")
 
-        sol = solve_ivp(
-            self.equations,
-            (N_ini, N_fin),
-            [x_ini, y_ini, lam_ini],
-            t_eval=N_eval,
-            method='DOP853',   # 8th-order Dormand-Prince, more accurate
-            rtol=rtol,
-            atol=atol,
-            dense_output=False,
-        )
+    def _interpolate(self, phi, q, V, dV):
+        """Hermite splines in N, using the exact derivatives."""
+        N, bg = self._N[::2], np.array(self._bg[::2])
+        rho = q**2 / 6.0 + self.alpha * V
+        E   = np.sqrt(bg + rho)
+        self._phi = CubicHermiteSpline(N, phi, q / E)
+        self._q   = CubicHermiteSpline(N, q, -3.0 * (q + self.alpha * dV / E))
+        self._rho = CubicHermiteSpline(N, rho, -q**2)
 
-        if not sol.success:
-            raise RuntimeError(
-                f"Quintessence ODE failed: {sol.message}\n"
-                f"  lam_ini={lam_ini}, x_ini={x_ini}, y_ini={y_ini}"
-            )
+    # ── Background quantities (scalar or array z >= 0) ────────────
 
-        self.N   = sol.t
-        self.x   = sol.y[0]
-        self.y   = sol.y[1]
-        self.lam = sol.y[2]
-        self._solved = True
+    def _eval(self, spline, z):
+        """Beyond _Z_INI the field is frozen."""
+        return spline(-np.log1p(np.minimum(z, self._Z_INI)))[()]
 
-        # Build fast interpolators in z (increasing order)
-        z_grid = np.exp(-self.N) - 1.0    # decreasing: z_max → 0
-        idx    = np.argsort(z_grid)       # sort ascending
-        z_asc  = z_grid[idx]
-        Om_asc = (self.x**2 + self.y**2)[idx]
-        w_asc  = self._w_phi_raw()[idx]
+    def phi(self, z):
+        """Field value in reduced Planck masses."""
+        return self._eval(self._phi, z)
 
-        self._z_min = float(z_asc[0])
-        self._z_max = float(z_asc[-1])
+    def rho_phi(self, z):
+        """rho_phi(z) in units of TODAY's critical density."""
+        return self._eval(self._rho, z)
 
-        self._Om_interp = interp1d(
-            z_asc, Om_asc,
-            kind='cubic', bounds_error=False,
-            fill_value=(Om_asc[0], Om_asc[-1]),
-        )
-        self._w_interp = interp1d(
-            z_asc, w_asc,
-            kind='cubic', bounds_error=False,
-            fill_value=(w_asc[0], w_asc[-1]),
-        )
+    def w_phi(self, z):
+        """Equation of state P_phi / rho_phi."""
+        return self._eval(self._q, z)**2 / (3.0 * self.rho_phi(z)) - 1.0
 
-        return sol
+    def _E2(self, z):
+        return self._matter_radiation(z) + self.rho_phi(z)
 
-    # ── Derived quantities ───────────────────────────────────
+    def Omega_phi(self, z):
+        """Density parameter rho_phi(z) / rho_crit(z)."""
+        return self.rho_phi(z) / self._E2(z)
 
-    def _w_phi_raw(self):
-        """Equation of state on the ODE grid (handles x=y=0 safely)."""
-        num  = self.x**2 - self.y**2
-        denom = self.x**2 + self.y**2
-        # Where Omega_phi ≈ 0 the field is not dynamical; use w = -1
-        safe = np.where(denom > 1e-30, denom, 1.0)
-        return np.where(denom > 1e-30, num / safe, -1.0)
-
-    def Omega_phi(self, z=None):
-        """
-        Dark energy density parameter Ω_φ(z).
-
-        Parameters
-        ----------
-        z : float, array, or None
-            If None, return the full ODE grid array.
-            If scalar/array, interpolate.
-        """
-        self._check_solved()
-        if z is None:
-            return self.x**2 + self.y**2
-        return float(self._Om_interp(z)) if np.ndim(z)==0 \
-               else self._Om_interp(np.asarray(z))
-
-    def w_phi(self, z=None):
-        """
-        Equation of state w_φ(z).
-
-        Parameters
-        ----------
-        z : float, array, or None
-        """
-        self._check_solved()
-        if z is None:
-            return self._w_phi_raw()
-        return float(self._w_interp(z)) if np.ndim(z)==0 \
-               else self._w_interp(np.asarray(z))
-
-    def z(self):
-        """Redshift grid (decreasing, from N_ini to N_fin)."""
-        self._check_solved()
-        return np.exp(-self.N) - 1.0
-
-    def z_range(self):
-        """(z_min, z_max) covered by the ODE solution."""
-        self._check_solved()
-        return self._z_min, self._z_max
-
-    # ── Helpers ──────────────────────────────────────────────
-
-    def _check_solved(self):
-        if not self._solved:
-            raise RuntimeError(
-                "Call solve() before accessing derived quantities."
-            )
+    def H(self, z):
+        """Hubble rate in km/s/Mpc."""
+        return self.H0 * np.sqrt(self._E2(z))

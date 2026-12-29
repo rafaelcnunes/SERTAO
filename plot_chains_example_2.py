@@ -102,7 +102,7 @@ g.triangle_plot(
 # ============================================================
 
 loglike = samples_PPS_eta.loglikes
-chi2_min = -2.0 * np.max(loglike)
+chi2_min = 2.0 * np.min(loglike)   # GetDist stores -ln L
 
 print(r"$\chi^2_{\rm min} =$", chi2_min)
 

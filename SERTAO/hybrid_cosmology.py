@@ -28,6 +28,7 @@ import numpy as np
 from classy import Class
 
 from SERTAO.cosmology import GenericCosmology
+from SERTAO.neutrinos import SUM_M_FID, light_species
 
 
 class HybridCosmology(GenericCosmology):
@@ -42,7 +43,8 @@ class HybridCosmology(GenericCosmology):
     ----------
     H_of_z : callable, optional
         Custom Hubble function H(z) in km/s/Mpc.
-        If None, a flat LambdaCDM background is used.
+        If None, a flat LambdaCDM background with photons and
+        neutrinos (sum m_nu = 0.06 eV) is used.
 
     H0 : float
         Hubble constant in km/s/Mpc.
@@ -78,10 +80,10 @@ class HybridCosmology(GenericCosmology):
         self.sigma8_input = sigma8
 
         if H_of_z is None:
-            H_of_z = lambda z: H0 * np.sqrt(
-                self.Omega_m * (1.0 + z)**3
-                + (1.0 - self.Omega_m)
-            )
+            def H_of_z(z):
+                light, light0 = light_species(z, {"H0": H0})
+                return H0 * np.sqrt(self.Omega_m * (1.0 + z)**3 + light
+                                    + 1.0 - self.Omega_m - light0)
 
         super().__init__(
             H_of_z=H_of_z,
@@ -89,6 +91,7 @@ class HybridCosmology(GenericCosmology):
             Omega_m=self.Omega_m,
             Omega_b=Omega_b,
             sigma8_0=sigma8,
+            omega_nu=SUM_M_FID / 93.14,
         )
 
         self.class_cosmo = None

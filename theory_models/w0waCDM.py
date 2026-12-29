@@ -9,20 +9,21 @@ Usage via run.py
 """
 
 import numpy as np
+from SERTAO.neutrinos import light_species
 
 # ================================================================
 # Datasets
 # ================================================================
 
-DATASETS = ['Pantheon+', 'BAO_DESI', 'BBN']
+DATASETS = ['Pantheon+', 'BAO_DESI_DR2', 'BBN']
 
 # Other common combinations:
-# DATASETS = ['Pantheon+', 'BAO_DESI', 'BBN', 'CMB θ*']
-# DATASETS = ['Pantheon+SHOES', 'BAO_DESI', 'BBN']
-# DATASETS = ['Union3',    'BAO_DESI', 'BBN']
-# DATASETS = ['DES_Dovekie', 'BAO_DESI', 'BBN']  # DES-Dovekie (M marginalized)
-# DATASETS = ['CC',        'BAO_DESI', 'BBN', 'CMB θ*']
-# DATASETS = ['RSD',       'BAO_DESI', 'BBN']
+# DATASETS = ['Pantheon+', 'BAO_DESI_DR2', 'BBN', 'CMB θ*']
+# DATASETS = ['Pantheon+SHOES', 'BAO_DESI_DR2', 'BBN']
+# DATASETS = ['Union3',    'BAO_DESI_DR2', 'BBN']
+# DATASETS = ['DES_Dovekie', 'BAO_DESI_DR2', 'BBN']  # DES-Dovekie (M marginalized)
+# DATASETS = ['CC',        'BAO_DESI_DR2', 'BBN', 'CMB θ*']
+# DATASETS = ['RSD',       'BAO_DESI_DR2', 'BBN']
 
 ANALYSIS_NAME = "w0waCDM"
 
@@ -54,8 +55,6 @@ if any(d in DATASETS for d in ('RSD', 'f', 'FS_DESI')):
 # H(z) model — CPL parametrisation
 # ================================================================
 
-_OMEGA_GAMMA_H2 = 2.469e-5   # photon density today (Fixsen 2009)
-
 def H_model(z, p):
     """
     Hubble rate for flat w0waCDM (CPL)
@@ -66,14 +65,13 @@ def H_model(z, p):
         z → ∞ :  f_DE → (1+z)^{3(1+w0+wa)}    (early-time behaviour)
     """
     H0      = p['H0']
-    h       = H0 / 100.0
     Omega_m = p['Omega_cdm'] + p['Omega_b']
-    Omega_r = _OMEGA_GAMMA_H2 / h**2
+    light, light0 = light_species(z, p)      # photons + neutrinos
     w0      = p['w0']
     wa      = p['wa']
 
     # Flat universe: Omega_DE absorbs the remainder at z=0
-    Omega_DE0 = 1.0 - Omega_m - Omega_r
+    Omega_DE0 = 1.0 - Omega_m - light0
 
     # Guard: unphysical energy budget
     if Omega_DE0 <= 0.0:
@@ -88,7 +86,7 @@ def H_model(z, p):
 
     H2 = (
         Omega_m     * (1.0 + z)**3
-        + Omega_r   * (1.0 + z)**4
+        + light
         + Omega_DE0 * f_DE
     )
 

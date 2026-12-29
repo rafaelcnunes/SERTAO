@@ -5,7 +5,7 @@ from collections import OrderedDict
 from SERTAO.cosmology import GenericCosmology
 
 # ---------------- Likelihoods ---------------- #
-from likelihoods.BAO_desi import desi_likelihood
+from likelihoods.BAO_DESI import DESIBAOLikelihood
 from likelihoods.BAO_2D import BAOAngular
 from likelihoods.CC import CC
 from likelihoods.rsd_likelihood import RSDFastLikelihood
@@ -29,6 +29,7 @@ PLANCK_DEFAULTS = {
     "Omega_cdm": 0.26442,
     "sigma8":    0.8101,
     "Neff":      3.044,
+    "sum_m":     0.06,      # eV
     "M_B":       None,
     "Mcal":      None,
 }
@@ -98,12 +99,14 @@ class LikelihoodEngine:
     ------------------
     "BBN"            Primordial nucleosynthesis prior on omega_b h^2
     "CMB θ*"         Compressed Planck CMB: R, l_a, omega_b h^2
-    "BAO_DESI"       DESI DR1 BAO (7 tracers)
+    "BAO_DESI_DR1"   DESI DR1 BAO (7 redshift bins)
+    "BAO_DESI_DR2"   DESI DR2 BAO (7 redshift bins). Supersedes DR1.
     "BAO_2D"         Angular BAO (2D)
     "CC"             Cosmic Chronometers H(z)
     "RSD"            Redshift-Space Distortions f*sigma8(z)
     "f"              Growth rate f(z)
-    "FS_DESI"        DESI DR1 Full Shape — ShapeFit (6 tracers, 24 params)
+    "FS_DESI"        DESI DR1 Full Shape + BAO — ShapeFit (6 tracers, 24 params)
+                     Cannot be combined with BAO_DESI_DR1 or BAO_DESI_DR2.
                      Requires: sigma8 in priors; HDF5 files in data/FS_DESI_DR1/
     "Pantheon+"      SNe Ia Pantheon+ (1701 SNe). Requires: M_B in priors.
     "Pantheon+SHOES" Pantheon+ with SH0ES anchor. Requires: M_B in priors.
@@ -116,7 +119,7 @@ class LikelihoodEngine:
 
     _KNOWN_DATASETS = {
         "BBN", "CMB θ*",
-        "BAO_DESI", "BAO_2D",
+        "BAO_DESI_DR1", "BAO_DESI_DR2", "BAO_2D",
         "CC",
         "RSD", "f",
         "FS_DESI",
@@ -134,6 +137,20 @@ class LikelihoodEngine:
         self.datasets  = list(datasets)
         self.data_dir  = data_dir
         self.use_cache = use_cache
+
+        # ── DESI BAO release ──────────────────────────────────
+        if "BAO_DESI" in self.datasets:
+            raise ValueError("'BAO_DESI' is ambiguous: use 'BAO_DESI_DR2' "
+                             "(current) or 'BAO_DESI_DR1'.")
+        bao = [d for d in self.datasets if d.startswith("BAO_DESI_DR")]
+        if len(set(bao)) > 1:
+            raise ValueError("BAO_DESI_DR1 and BAO_DESI_DR2 cannot be used "
+                             "simultaneously: DR2 contains the DR1 data.")
+        if bao and "FS_DESI" in self.datasets:
+            raise ValueError(f"FS_DESI and {bao[0]} cannot be used "
+                             "simultaneously: the FS_DESI data vector already "
+                             "includes the DESI DR1 reconstructed BAO. "
+                             "Use one of them.")
 
         # ── Unknown dataset warning ───────────────────────────
         unknown = set(self.datasets) - self._KNOWN_DATASETS
@@ -181,7 +198,7 @@ class LikelihoodEngine:
         self.pps      = PantheonPlusSHOESLikelihood(data_dir) if "Pantheon+SHOES" in datasets else None
         self.u3       = Union3Likelihood(data_dir)            if "Union3"        in datasets else None
         self.dov      = DESDovekieLikelihood(data_dir)        if "DES_Dovekie"   in datasets else None
-        self.use_bao_desi = "BAO_DESI" in datasets
+        self.bao_desi = DESIBAOLikelihood(bao[0][-3:], data_dir) if bao else None
 
         # ── Parameter index cache (set on first call) ─────────
         self._param_names = None
@@ -295,11 +312,18 @@ class LikelihoodEngine:
             Omega_b=p["Omega_b"],
             sigma8_0=p.get("sigma8", self._fixed["sigma8"]),
             Neff=p.get("Neff", self._fixed.get("Neff", 3.044)),
+            omega_nu=p["sum_m"] / 93.14,
         )
 
         # Pre-warm distance cache to z=4 in one build, preventing
         # multiple cache rebuilds when BAO/CC/RSD call DM(z) individually.
         cosmo._build_distance_cache(4.0)
+
+        # H_model returns nan (stored as inf) where the model is unphysical
+        if not np.all(np.isfinite(cosmo._distance_cache["H"])):
+            if debug:
+                print("[engine] rejected: H(z) is not finite")
+            return -np.inf
 
         logL = 0.0
 
@@ -329,8 +353,8 @@ class LikelihoodEngine:
                 return -np.inf
 
         # 3. BAO DESI 
-        if self.use_bao_desi:
-            l, _ = desi_likelihood(cosmo)
+        if self.bao_desi:
+            l, _ = self.bao_desi.loglkl(cosmo)
             if not _add("BAO_DESI", l):
                 return -np.inf
 

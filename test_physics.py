@@ -1,0 +1,702 @@
+"""
+Physics validation for SERTAO.
+
+Unlike test_likelihoods.py (finite values, sensitivity), every test here
+compares SERTAO against an independent reference: direct numerical
+integration, an exact ODE, CLASS (skipped if not installed) or published
+results.
+
+Run
+---
+    python test_physics.py
+    python -m pytest test_physics.py
+"""
+
+import os
+import pickle
+import sys
+import warnings
+
+import numpy as np
+from scipy.integrate import quad, solve_ivp
+from scipy.optimize import minimize
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(ROOT, "data")
+sys.path.insert(0, ROOT)
+
+PLANCK = {"H0": 67.36, "Omega_cdm": 0.12 / 0.6736**2,
+          "Omega_b": 0.02237 / 0.6736**2}
+
+
+class Skip(Exception):
+    pass
+
+
+def _class(**extra):
+    """CLASS with the Planck baseline; `extra` overrides or adds parameters."""
+    try:
+        from classy import Class
+    except ImportError:
+        if "pytest" in sys.modules:
+            import pytest
+            pytest.skip("classy not installed")
+        raise Skip("classy not installed")
+    c = Class()
+    c.set({"h": 0.6736, "omega_b": 0.02237, "omega_cdm": 0.12, **extra})
+    c.compute()
+    return c
+
+
+def _raises(exc, fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except exc:
+        return
+    raise AssertionError(f"{exc.__name__} not raised")
+
+
+def _cosmo(model, p, **kw):
+    from SERTAO.cosmology import GenericCosmology
+    return GenericCosmology(lambda z: model.H_model(z, p), H0=p["H0"],
+                            Omega_m=p["Omega_cdm"] + p["Omega_b"],
+                            Omega_b=p["Omega_b"], **kw)
+
+
+# ================================================================
+# 1. Neutrinos: Fermi-Dirac phase space
+# ================================================================
+
+def _exact_rho(y):
+    f = lambda x: x**2 * np.sqrt(x**2 + y**2) / (np.exp(x) + 1)
+    return sum(quad(f, a, b, epsabs=0, epsrel=1e-12, limit=400)[0]
+               for a, b in ((0, 1), (1, 10), (10, 80)))
+
+
+def _exact_p(y):
+    f = lambda x: x**4 / np.sqrt(x**2 + y**2) / (np.exp(x) + 1) / 3
+    return sum(quad(f, a, b, epsabs=0, epsrel=1e-12, limit=400)[0]
+               for a, b in ((0, 1), (1, 10), (10, 80)))
+
+
+# Spans both asymptotic regimes and both matching points
+_Y = np.concatenate([np.logspace(-5, 6, 45),
+                     [0.0099, 0.0101, 99.0, 101.0]])
+
+
+def test_nu_energy_density_matches_direct_integration():
+    from SERTAO.neutrinos import fermi_dirac_rho
+    ref = np.array([_exact_rho(y) for y in _Y])
+    assert np.max(np.abs(fermi_dirac_rho(_Y) / ref - 1)) < 1e-7
+
+
+def test_nu_pressure_matches_direct_integration():
+    from SERTAO.neutrinos import fermi_dirac_p
+    ref = np.array([_exact_p(y) for y in _Y])
+    assert np.max(np.abs(fermi_dirac_p(_Y) / ref - 1)) < 1e-6
+
+
+def test_nu_massless_limit_is_radiation():
+    from SERTAO.neutrinos import Neutrinos, OMEGA_GAMMA_H2
+    nu = Neutrinos((0.0, 0.0, 0.0), N_eff=3.044)
+    z = np.array([0.0, 1.0, 1090.0, 1e6])
+    ref = 7 / 8 * (4 / 11)**(4 / 3) * 3.044 * OMEGA_GAMMA_H2 * (1 + z)**4
+    assert np.allclose(nu.omega_nu(z), ref, rtol=1e-12)
+    assert np.allclose(nu.w(z), 1 / 3, rtol=1e-12)
+
+
+def test_nu_early_time_limit_gives_neff():
+    """Massive neutrinos must be N_eff massless species at early times."""
+    from SERTAO.neutrinos import Neutrinos
+    for N in (2.0, 3.044, 4.5):
+        m = Neutrinos((0.1, 0.1, 0.1), N_eff=N)
+        r = Neutrinos((0.0, 0.0, 0.0), N_eff=N)
+        assert abs(m.omega_nu(1e7) / r.omega_nu(1e7) - 1) < 1e-6
+
+
+def test_nu_late_time_limit_is_matter():
+    from SERTAO.neutrinos import Neutrinos
+    nu = Neutrinos((0.2, 0.2, 0.2))
+    assert abs(nu.omega_nu0 / (0.6 / 93.04) - 1) < 2e-3
+    assert nu.w(0.0) < 1e-4
+    assert abs(nu.omega_nu(1.0) / nu.omega_nu0 / 8 - 1) < 1e-4
+
+
+def test_nu_energy_conservation():
+    """d ln rho / d ln(1+z) = 3 (1 + w) at all epochs."""
+    from SERTAO.neutrinos import Neutrinos
+    nu = Neutrinos((0.0, 0.009, 0.05))
+    lx = np.linspace(0, np.log(1e6), 400)
+    h = 1e-3
+    slope = (np.log(nu.omega_nu(np.exp(lx + h) - 1))
+             - np.log(nu.omega_nu(np.exp(lx - h) - 1))) / (2 * h)
+    assert np.max(np.abs(slope - 3 * (1 + nu.w(np.exp(lx) - 1)))) < 1e-5
+
+
+def test_nu_density_matches_class():
+    from SERTAO.neutrinos import Neutrinos, T_NU_RATIO
+    for masses in ((0.02, 0.02, 0.02), (0.06, 0.0, 0.0), (0.2, 0.2, 0.2)):
+        massive = [m for m in masses if m > 0]
+        T = T_NU_RATIO * (3.044 / 3)**0.25
+        n_ur = (3 - len(massive)) * 3.044 / 3
+        c = _class(N_ur=n_ur, N_ncdm=len(massive),
+                   m_ncdm=",".join(map(str, massive)),
+                   T_ncdm=",".join([str(T)] * len(massive)),
+                   tol_ncdm_bg=1e-8)
+        bg = c.get_background()
+        nu = Neutrinos(masses, N_eff=3.044)
+        z = bg["z"]
+        rho = sum(bg[f"(.)rho_ncdm[{i}]"] for i in range(len(massive)))
+        rho = rho + bg.get("(.)rho_ur", 0.0)
+        sel = z < 1e6
+        ref = (rho / bg["(.)rho_crit"][-1] * 0.6736**2)[sel]
+        assert np.max(np.abs(nu.omega_nu(z[sel]) / ref - 1)) < 1e-4, masses
+
+
+def test_nu_mass_configurations_preserve_the_sum():
+    from SERTAO.neutrinos import neutrino_masses
+    for cfg in ("degenerate", "single", "normal", "inverted"):
+        for s in (0.12, 0.3, 0.6):
+            m = neutrino_masses(s, cfg)
+            assert len(m) == 3 and abs(sum(m) - s) < 1e-10, (cfg, s, m)
+
+
+def test_nu_hierarchies_reproduce_oscillation_splittings():
+    from SERTAO.neutrinos import neutrino_masses, DM2_21, DM2_31_NO, DM2_32_IO
+    m1, m2, m3 = neutrino_masses(0.15, "normal")
+    assert np.allclose([m2**2 - m1**2, m3**2 - m1**2], [DM2_21, DM2_31_NO], rtol=1e-8)
+    m1, m2, m3 = neutrino_masses(0.15, "inverted")
+    assert np.allclose([m2**2 - m1**2, m3**2 - m2**2], [DM2_21, DM2_32_IO], rtol=1e-8)
+
+
+def test_nu_rejects_unphysical_input():
+    from SERTAO.neutrinos import neutrino_masses, Neutrinos
+    _raises(ValueError, neutrino_masses, 0.05, "normal")     # below NO minimum
+    _raises(ValueError, neutrino_masses, 0.09, "inverted")   # below IO minimum
+    _raises(ValueError, neutrino_masses, -0.1, "degenerate")
+    _raises(ValueError, neutrino_masses, 0.1, "unknown")
+    _raises(ValueError, Neutrinos, (0.02,) * 3, N_eff=0.0)
+
+
+# ================================================================
+# 2. Background: every standard model carries neutrinos
+# ================================================================
+
+def test_models_H_matches_class():
+    from theory_models import LCDM, wCDM, w0waCDM, LCDM_neutrinos
+    from SERTAO.neutrinos import T_NU_RATIO
+    base = dict(N_ur=2 * 3.044 / 3, N_ncdm=1, m_ncdm=0.06,
+                T_ncdm=T_NU_RATIO * (3.044 / 3)**0.25, tol_ncdm_bg=1e-8)
+    fld = dict(base, Omega_Lambda=0, use_ppf="yes")
+    deg = dict(base, N_ur=0, m_ncdm=0.02, deg_ncdm=3)
+    cases = [(LCDM, {}, base), (LCDM_neutrinos, {"sum_m": 0.06}, deg),
+             (wCDM, {"w0": -0.8}, dict(fld, w0_fld=-0.8, wa_fld=0)),
+             (w0waCDM, {"w0": -0.75, "wa": -0.9},
+              dict(fld, w0_fld=-0.75, wa_fld=-0.9))]
+    z = np.array([0.0, 0.3, 1.0, 2.33, 10.0, 100.0, 1090.0])
+    for model, extra, cl in cases:
+        c = _class(**cl)
+        H = np.array([c.Hubble(zi) for zi in z]) * 299792.458
+        got = model.H_model(z, {**PLANCK, **extra})
+        assert np.max(np.abs(got / H - 1)) < 1e-4, model.__name__
+        scalar = [model.H_model(zi, {**PLANCK, **extra}) for zi in z]
+        assert np.allclose(scalar, got, rtol=1e-12), model.__name__
+
+
+def test_models_are_flat():
+    from theory_models import LCDM, wCDM, w0waCDM, LCDM_neutrinos
+    p = {**PLANCK, "w0": -0.7, "wa": -1.0, "sum_m": 0.4, "Neff": 3.5}
+    for m in (LCDM, wCDM, w0waCDM, LCDM_neutrinos):
+        assert abs(m.H_model(0.0, p) / p["H0"] - 1) < 1e-12, m.__name__
+
+
+def test_models_pickle():
+    """dynesty checkpoints pickle H_model."""
+    from theory_models import LCDM, LCDM_neutrinos
+    p = {**PLANCK, "sum_m": 0.1}
+    for m in (LCDM, LCDM_neutrinos):
+        f = pickle.loads(pickle.dumps(m.H_model))
+        assert f(1.0, p) == m.H_model(1.0, p)
+
+
+def test_distance_grid_handles_scalar_only_H():
+    """README-style models using max(H2, 0.0) only accept scalar z."""
+    from SERTAO.cosmology import GenericCosmology
+    scalar = lambda z: 70 * np.sqrt(max(0.3 * (1 + z)**3 + 0.7, 0.0))
+    vector = lambda z: 70 * np.sqrt(0.3 * (1 + z)**3 + 0.7)
+    a, b = (GenericCosmology(H, 70, 0.3) for H in (scalar, vector))
+    for z in (0.5, 2.33, 1090.0):
+        assert abs(a.DM(z) / b.DM(z) - 1) < 1e-13
+
+
+def test_engine_fixed_neutrino_parameters_reach_H_and_rd():
+    """FIXED_PARAMS must reach H_model and r_d through the engine."""
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import LCDM
+    pr = {k: (0, 1) for k in PLANCK}
+    th = list(PLANCK.values())
+    ref = LikelihoodEngine(["BAO_DESI_DR2"], DATA).log_likelihood(th, pr, LCDM.H_model)
+    for fixed in ({"Neff": 4.0}, {"sum_m": 0.5}):
+        e = LikelihoodEngine(["BAO_DESI_DR2"], DATA, fixed_params=fixed)
+        assert abs(e.log_likelihood(th, pr, LCDM.H_model) - ref) > 0.1, fixed
+
+
+# ================================================================
+# 3. CMB
+# ================================================================
+
+def test_cmb_distance_matches_class():
+    from theory_models import LCDM
+    c = _class(N_ur=2.0328, N_ncdm=1, m_ncdm=0.06)
+    ref = c.angular_distance(1090.0) * 1091.0
+    assert abs(_cosmo(LCDM, PLANCK).DM(1090.0) / ref - 1) < 2e-4
+
+
+def test_cmb_planck_cosmology_fits_compressed_cmb():
+    """Planck 2018 best fit must be a good fit (3 data points)."""
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import LCDM, wCDM, w0waCDM, LCDM_neutrinos
+    e = LikelihoodEngine(["CMB θ*"], DATA)
+    for m, extra in ((LCDM, {}), (wCDM, {"w0": -1.0}),
+                     (w0waCDM, {"w0": -1.0, "wa": 0.0}),
+                     (LCDM_neutrinos, {"sum_m": 0.06})):
+        e.clear_cache(); e._param_names = None
+        p = {**PLANCK, **extra}
+        chi2 = -2 * e.log_likelihood(list(p.values()), {k: 0 for k in p}, m.H_model)
+        assert chi2 < 6.0, (m.__name__, chi2)
+
+
+def test_sound_horizon_matches_class():
+    """r_s(z*) must follow the cosmology, radiation and dark energy."""
+    from SERTAO.cosmology import GenericCosmology
+    from SERTAO.neutrinos import T_NU_RATIO
+    from theory_models import w0waCDM
+    for wb, wc, Neff, w0, wa in ((0.02237, 0.12, 3.044, -1.0, 0.0),
+                                 (0.02237, 0.13, 3.044, -1.0, 0.0),
+                                 (0.02237, 0.11, 3.044, -1.0, 0.0),
+                                 (0.02600, 0.12, 3.044, -1.0, 0.0),
+                                 (0.02237, 0.12, 4.000, -1.0, 0.0),
+                                 (0.02237, 0.12, 3.044, -0.6, -1.2)):
+        c = _class(omega_b=wb, omega_cdm=wc, N_ur=2 * Neff / 3, N_ncdm=1,
+                   m_ncdm=0.06, T_ncdm=T_NU_RATIO * (Neff / 3)**0.25,
+                   Omega_Lambda=0, w0_fld=w0, wa_fld=wa, use_ppf="yes")
+        b = c.get_background()
+        ref = np.interp(1090.0, b["z"][::-1], b["comov.snd.hrz."][::-1])
+        q = {"H0": 67.36, "Omega_cdm": wc / 0.6736**2, "Omega_b": wb / 0.6736**2,
+             "Neff": Neff, "w0": w0, "wa": wa}
+        got = _cosmo(w0waCDM, q).sound_horizon(1090.0)
+        assert abs(got / ref - 1) < 1e-4, (wb, wc, Neff, w0, wa, got, ref)
+        scalar = GenericCosmology(lambda z: float(w0waCDM.H_model(float(z), q)),
+                                  67.36, 0.3, Omega_b=wb / 0.6736**2)
+        assert abs(scalar.sound_horizon(1090.0) / got - 1) < 1e-12
+
+
+def test_cmb_lcdm_constraints_match_planck():
+    """Planck 2018 (TT,TE,EE+lowE+lensing): H0 = 67.36 +- 0.54,
+    Omega_m = 0.3153 +- 0.0073."""
+    from likelihoods.CMBTheta import CMBThetaLikelihood
+    from theory_models import LCDM
+    cmb = CMBThetaLikelihood()
+
+    def chi2(t):
+        p = {"H0": t[0], "Omega_b": t[2] / (t[0] / 100)**2}
+        p["Omega_cdm"] = t[1] - p["Omega_b"] - 0.06 / 93.14 / (t[0] / 100)**2
+        return cmb.loglike(_cosmo(LCDM, p, omega_nu=0.06 / 93.14))[1]
+
+    r = minimize(chi2, [67.3, 0.315, 0.0224], method="Nelder-Mead",
+                 options=dict(xatol=1e-7, fatol=1e-8, maxiter=4000))
+    s = np.array([0.05, 5e-4, 2e-5]); E = np.diag(s)
+    F = np.array([[(chi2(r.x + E[i] + E[j]) - chi2(r.x + E[i] - E[j])
+                    - chi2(r.x - E[i] + E[j]) + chi2(r.x - E[i] - E[j]))
+                   / (8 * s[i] * s[j]) for j in range(3)] for i in range(3)])
+    err = np.sqrt(np.diag(np.linalg.inv(F)))
+    assert abs(r.x[0] - 67.36) < 0.27 and abs(r.x[1] - 0.3153) < 0.0037, r.x
+    assert abs(err[0] / 0.54 - 1) < 0.15 and abs(err[1] / 0.0073 - 1) < 0.15, err
+
+
+def test_hybrid_default_background_has_radiation():
+    from SERTAO.hybrid_cosmology import HybridCosmology
+    from likelihoods.CMBTheta import CMBThetaLikelihood
+    from theory_models import LCDM
+    p = {k: PLANCK[k] for k in ("H0", "Omega_b", "Omega_cdm")}
+    c = HybridCosmology(**p, sigma8=0.81)
+    z = np.array([0.0, 1.0, 1090.0])
+    assert np.allclose(c.H(z), LCDM.H_model(z, p), rtol=1e-12)
+    assert CMBThetaLikelihood().loglike(c)[1] < 6.0
+
+
+# ================================================================
+# 4. Growth
+# ================================================================
+
+def _exact_growth(H, Om, H0, z):
+    """D'' + (2 + dlnH/dlna) D' = 3/2 Om(a) D with numerical dlnH/dlna."""
+    lnH = lambda N: np.log(H(np.exp(-N) - 1))
+    def rhs(N, y):
+        d = (lnH(N + 1e-4) - lnH(N - 1e-4)) / 2e-4
+        Oma = Om * np.exp(-3 * N) * (H0 / H(np.exp(-N) - 1))**2
+        return [y[1], -(2 + d) * y[1] + 1.5 * Oma * y[0]]
+    N0 = -np.log(101.0)
+    zz = np.append(z, 0.0)
+    s = solve_ivp(rhs, [N0, 0.0], [1.0, 1.0], dense_output=True,
+                  method="DOP853", rtol=1e-9, atol=1e-12)
+    D, dD = s.sol(-np.log(1 + zz))
+    return D[:-1] / D[-1], dD[:-1] / D[:-1]
+
+
+def test_growth_matches_exact_ode_for_any_w():
+    from theory_models import wCDM, w0waCDM
+    z = np.array([0.0, 0.3, 0.7, 1.5, 3.0])
+    for m, extra in ((wCDM, {"w0": -1.0}), (wCDM, {"w0": -0.8}),
+                     (wCDM, {"w0": -0.5}), (wCDM, {"w0": -1.5}),
+                     (w0waCDM, {"w0": -0.75, "wa": -0.9}),
+                     (w0waCDM, {"w0": -0.4, "wa": -1.8})):
+        p = {**PLANCK, **extra}
+        c = _cosmo(m, p, sigma8_0=1.0)
+        D, f = _exact_growth(c.H, c.Omega_m, c.H0, z)
+        assert np.max(np.abs(c.growth_factor(z) / D - 1)) < 2e-4, extra
+        assert np.max(np.abs(c.growth_rate(z) / f - 1)) < 5e-4, extra
+
+
+def test_growth_matches_analytic_solutions():
+    """EdS: D = a, f = 1. Matter + curvature-like fluid (w = -1/3):
+    the smooth-fluid ODE has a hypergeometric growing mode."""
+    from scipy.special import hyp2f1
+    from SERTAO.cosmology import GenericCosmology
+    z = np.array([0.0, 0.5, 2.0, 5.0]); a = 1 / (1 + z)
+    eds = GenericCosmology(lambda x: 70 * (1 + x)**1.5, 70, 1.0)
+    assert np.allclose(eds.growth_factor(z), a, rtol=1e-6)
+    assert np.allclose(eds.growth_rate(z), 1.0, rtol=1e-6)
+    for w in (-1 / 3, -0.6, -1.0, -1.4):
+        H = lambda x: 70 * np.sqrt(0.3 * (1 + x)**3 + 0.7 * (1 + x)**(3 * (1 + w)))
+        g = lambda a: a * hyp2f1(-1 / (3 * w), (w - 1) / (2 * w),
+                                 1 - 5 / (6 * w), -0.7 / 0.3 * a**(-3 * w))
+        c = GenericCosmology(H, 70, 0.3)
+        assert np.allclose(c.growth_factor(z), g(a) / g(1.0), rtol=1e-4), w
+
+
+def test_growth_matches_class_wcdm():
+    from theory_models import wCDM
+    c = _class(N_ur=3.044, Omega_Lambda=0, w0_fld=-0.8, wa_fld=0, use_ppf="yes")
+    p = {**PLANCK, "w0": -0.8, "sum_m": 0.0}
+    s = _cosmo(wCDM, p)
+    for z in (0.0, 0.5, 1.0):
+        assert abs(s.growth_rate(z) / c.scale_independent_growth_factor_f(z) - 1) < 2e-3
+        assert abs(s.growth_factor(z) / c.scale_independent_growth_factor(z) - 1) < 2e-3
+
+
+def test_shapefit_is_unity_at_its_fiducial():
+    from likelihoods.FS_DESI import FSDESILikelihood
+    from theory_models import LCDM
+    fs = FSDESILikelihood(DATA)
+    t = fs.get_theory_vector(fs.fiducial_cosmology()).reshape(6, 4)
+    assert np.allclose(t, [1, 1, 1, 0], atol=1e-10)
+    # DESI fiducial distances quoted with the data (computed with CLASS)
+    ref = np.array([8.06588767, 12.82624806, 16.45886836,
+                    19.73458207, 24.43046922, 26.02780039])
+    assert np.max(np.abs(fs._DV_fid / fs._RD_FID / ref - 1)) < 3e-3
+
+
+# ================================================================
+# 5. DESI BAO DR1 / DR2
+# ================================================================
+
+def _fit_om_hrd(name):
+    """Flat LCDM (Omega_m, h r_d): BAO alone, r_d free."""
+    from likelihoods.BAO_DESI import DESIBAOLikelihood
+    from SERTAO.cosmology import GenericCosmology
+    lik = DESIBAOLikelihood(name, DATA)
+    def chi2(t):
+        Om, hrd = t
+        if not 0.05 < Om < 0.9:
+            return 1e9
+        c = GenericCosmology(lambda z: 100 * np.sqrt(Om * (1 + z)**3 + 1 - Om), 100, Om)
+        c.rd_sound_horizon = lambda: hrd
+        return lik.loglkl(c)[1]
+    r = minimize(chi2, [0.3, 101.0], method="Nelder-Mead",
+                 options=dict(xatol=1e-5, fatol=1e-6))
+    s = np.array([2e-3, 0.2]); F = np.empty((2, 2)); E = np.diag(s)
+    for i in range(2):
+        for j in range(2):
+            F[i, j] = (chi2(r.x + E[i] + E[j]) - chi2(r.x + E[i] - E[j])
+                       - chi2(r.x - E[i] + E[j]) + chi2(r.x - E[i] - E[j])) / (8 * s[i] * s[j])
+    return r.x, np.sqrt(np.diag(np.linalg.inv(F))), r.fun
+
+
+def test_dr2_reproduces_published_lcdm():
+    """arXiv:2503.14738: Om = 0.2975 +- 0.0086, h rd = 101.54 +- 0.73."""
+    x, s, chi2 = _fit_om_hrd("DR2")
+    assert abs(x[0] - 0.2975) < 0.002 and abs(x[1] - 101.54) < 0.15, x
+    assert abs(s[0] - 0.0086) < 0.0008 and abs(s[1] - 0.73) < 0.07, s
+    assert chi2 < 20
+
+
+def test_dr1_reproduces_published_lcdm():
+    """arXiv:2404.03002: Om = 0.295 +- 0.015, h rd = 101.8 +- 1.3."""
+    x, s, chi2 = _fit_om_hrd("DR1")
+    assert abs(x[0] - 0.295) < 0.003 and abs(x[1] - 101.8) < 0.3, x
+    assert abs(s[0] - 0.015) < 0.0015 and abs(s[1] - 1.3) < 0.13, s
+
+
+def test_dr2_matches_paper_table():
+    """Official data files vs Table IV of arXiv:2503.14738.
+
+    The public covariance has errors up to 6% larger than the table (bin
+    LRG3+ELG1); it is the one that reproduces the published LCDM fit.
+    """
+    from likelihoods.BAO_DESI import DESIBAOLikelihood
+    lik = DESIBAOLikelihood("DR2", DATA)
+    table = {(0.295, "DV"): (7.942, 0.075), (0.510, "DM"): (13.588, 0.167),
+             (0.510, "DH"): (21.863, 0.425), (0.706, "DM"): (17.351, 0.177),
+             (0.706, "DH"): (19.455, 0.330), (0.934, "DM"): (21.576, 0.152),
+             (0.934, "DH"): (17.641, 0.193), (1.321, "DM"): (27.601, 0.318),
+             (1.321, "DH"): (14.176, 0.221), (1.484, "DM"): (30.512, 0.760),
+             (1.484, "DH"): (12.817, 0.516), (2.330, "DM"): (38.988, 0.531),
+             (2.330, "DH"): (8.632, 0.101)}
+    assert len(lik.data) == 13
+    err = np.sqrt(np.diag(lik.cov))
+    for z, q, d, e in zip(lik.z, lik.quantity, lik.data, err):
+        v, s = table[(round(z, 3), q)]
+        assert abs(d - v) < 1.5e-3 and abs(e / s - 1) < 0.07, (z, q, d, e)
+
+
+def test_engine_bao_dataset_names():
+    from SERTAO.engine import LikelihoodEngine as E
+    assert E(["BAO_DESI_DR1"], DATA).bao_desi.release == "DR1"
+    assert E(["BAO_DESI_DR2"], DATA).bao_desi.release == "DR2"
+    _raises(ValueError, E, ["BAO_DESI"], DATA)                      # ambiguous
+    _raises(ValueError, E, ["BAO_DESI_DR1", "BAO_DESI_DR2"], DATA)  # overlapping
+
+
+def test_engine_refuses_to_count_desi_bao_twice():
+    """The FS_DESI files are ShapeFit + reconstructed BAO."""
+    from SERTAO.engine import LikelihoodEngine as E
+    from likelihoods.FS_DESI import FSDESILikelihood
+    assert all("bao-recon" in f for f in FSDESILikelihood._H5_FILES.values())
+    for bao in ("BAO_DESI_DR1", "BAO_DESI_DR2"):
+        for data in (["FS_DESI", bao], [bao, "BBN", "FS_DESI"]):
+            try:
+                E(data, DATA)
+            except ValueError as exc:
+                assert "FS_DESI" in str(exc) and bao in str(exc), str(exc)
+            else:
+                raise AssertionError(f"{data} was accepted")
+    E(["FS_DESI", "BBN"], DATA, fixed_params={"sigma8": 0.81})
+
+
+# ================================================================
+# 6. Quintessence
+# ================================================================
+
+def _potentials():
+    from SERTAO.scalar_field import (ExponentialPotential, PNGBPotential,
+                                     PowerLawPotential)
+    return [ExponentialPotential(0.5), ExponentialPotential(1.5),
+            PowerLawPotential(2.0, 0.5), PowerLawPotential(4.0, 1.5),
+            PowerLawPotential(1.2, 1.0), PNGBPotential(0.5, 0.5),
+            PNGBPotential(1.0, 1.0)]
+
+
+def _label(pot):
+    return type(pot).__name__, vars(pot)
+
+
+def test_scf_potentials_are_consistent():
+    """V(phi_ini) = 1, |V'/V| = lambda there, and V' is the derivative of V."""
+    for pot in _potentials():
+        V, dV = pot(pot.phi_ini)
+        assert abs(V - 1) < 1e-12 and abs(abs(dV) - pot.lam) < 1e-12, _label(pot)
+        for phi in pot.phi_ini + np.array([-0.3, 0.1, 0.4]):
+            num = (pot(phi + 1e-5)[0] - pot(phi - 1e-5)[0]) / 2e-5
+            assert abs(pot(phi)[1] - num) < 1e-7, _label(pot)
+
+
+def _klein_gordon(pot, q, z):
+    """
+    Independent solution: phi'' + (3 + dlnH/dN) phi' + 3 U'/E^2 = 0, with
+    dlnH/dN from the pressure of every component and an adaptive integrator
+    starting at z = 1000. Returns E(z) and w(z).
+    """
+    from SERTAO.neutrinos import OMEGA_GAMMA_H2, get_neutrinos
+    h2, nu = (PLANCK["H0"] / 100)**2, get_neutrinos()
+    Om, alpha = PLANCK["Omega_cdm"] + PLANCK["Omega_b"], q.alpha
+
+    def terms(N, phi, dphi):
+        x = np.exp(-N); z = x - 1
+        g, n = OMEGA_GAMMA_H2 * x**4 / h2, nu.omega_nu(z) / h2
+        V, dV = pot(phi)
+        E2 = (Om * x**3 + g + n + alpha * V) / (1 - dphi**2 / 6)
+        P = g / 3 + n * nu.w(z) + E2 * dphi**2 / 6 - alpha * V
+        return E2, P, V, dV
+
+    def rhs(N, y):
+        E2, P, _, dV = terms(N, *y)
+        return [y[1], -(3 - 1.5 * (1 + P / E2)) * y[1] - 3 * alpha * dV / E2]
+
+    s = solve_ivp(rhs, [-np.log(1001.0), 0.0], [pot.phi_ini, 0.0],
+                  method="DOP853", rtol=1e-10, atol=1e-13, dense_output=True)
+    E, w = [], []
+    for zi in z:
+        phi, dphi = s.sol(-np.log1p(zi))
+        E2, _, V, _ = terms(-np.log1p(zi), phi, dphi)
+        K = E2 * dphi**2 / 6
+        E.append(np.sqrt(E2)); w.append((K - alpha * V) / (K + alpha * V))
+    return np.array(E), np.array(w)
+
+
+def test_scf_matches_independent_klein_gordon_solution():
+    from SERTAO.scalar_field import Quintessence
+    z = np.array([0.0, 0.1, 0.5, 1.0, 2.33, 10.0, 90.0])
+    for pot in _potentials():
+        q = Quintessence(pot, PLANCK)
+        E, w = _klein_gordon(pot, q, z)
+        assert np.max(np.abs(q.H(z) / PLANCK["H0"] / E - 1)) < 1e-6, _label(pot)
+        assert np.max(np.abs(q.w_phi(z) - w)) < 1e-5, _label(pot)
+
+
+def test_scf_exponential_matches_class():
+    """CLASS native scalar field, V = V0 exp(-lambda phi)."""
+    from SERTAO.scalar_field import ExponentialPotential, Quintessence
+    z = np.array([0.0, 0.3, 1.0, 2.33, 10.0, 1090.0])
+    H0 = 67.36 / 299792.458
+    for lam in (0.5, 1.0, 1.5):
+        phi = -np.log(3 * H0**2 * 0.685) / lam
+        c = _class(N_ur=3.044, Omega_Lambda=0, Omega_fld=0, Omega_scf=-1,
+                   attractor_ic_scf="no", scf_tuning_index=2,
+                   scf_parameters=f"{lam},0,0,0,{phi},0")
+        b = c.get_background()
+        q = Quintessence(ExponentialPotential(lam), {**PLANCK, "sum_m": 0.0})
+        H = np.array([c.Hubble(zi) for zi in z]) * 299792.458
+        assert np.max(np.abs(q.H(z) / H - 1)) < 1e-5, lam
+        w = np.interp(z[:4], b["z"][::-1], (b["(.)p_scf"] / b["(.)rho_scf"])[::-1])
+        assert np.max(np.abs(q.w_phi(z[:4]) - w)) < 1e-4, lam
+
+
+def test_scf_thawing_analytic_limit():
+    """Scherrer & Sen (2008), eq. for nearly flat potentials:
+    1 + w = lambda^2/3 [1/sqrt(O) - (1/O - 1) atanh(sqrt(O))]^2, O = Omega_phi."""
+    from SERTAO.scalar_field import PowerLawPotential, Quintessence
+    q = Quintessence(PowerLawPotential(2.0, 0.1), PLANCK)
+    for z in (0.0, 0.5, 1.0):
+        O = q.Omega_phi(z)
+        ref = 0.1**2 / 3 * (1 / np.sqrt(O) - (1 / O - 1) * np.arctanh(np.sqrt(O)))**2
+        assert abs((1 + q.w_phi(z)) / ref - 1) < 0.02, z
+
+
+def test_scf_energy_conservation():
+    """d ln rho_phi / d ln(1+z) = 3 (1 + w_phi)."""
+    from SERTAO.scalar_field import Quintessence
+    x, h = np.linspace(0.01, np.log(50.0), 300), 1e-4
+    for pot in _potentials():
+        q = Quintessence(pot, PLANCK)
+        slope = (np.log(q.rho_phi(np.exp(x + h) - 1))
+                 - np.log(q.rho_phi(np.exp(x - h) - 1))) / (2 * h)
+        assert np.max(np.abs(slope - 3 * (1 + q.w_phi(np.exp(x) - 1)))) < 2e-4, _label(pot)
+
+
+def test_scf_model_recovers_lcdm():
+    from theory_models import LCDM, scalar_field_run
+    z = np.array([0.0, 0.5, 2.0, 50.0, 1090.0, 1e6])
+    p = {**PLANCK, "lambda_phi": 1e-3, "n_pot": 2.0}
+    assert np.allclose(scalar_field_run.H_model(z, p), LCDM.H_model(z, p), rtol=1e-6)
+
+
+def _thawing_solution_exists(pot, p):
+    """Brute-force scan of the amplitude, keeping the field on one side of V=0."""
+    from SERTAO.scalar_field import Quintessence
+
+    class Raw(Quintessence):
+        def _find_amplitude(self):
+            return 1e-6 * self._target      # frozen field, always valid
+
+    r = Raw(pot, p)
+    for alpha in r._target * np.geomspace(1.0, 60.0, 200):
+        phi, q = r._integrate(alpha)
+        if min(phi) < 0.0:
+            return False
+        if q[-1]**2 / 6 + alpha * pot(phi[-1])[0] >= r._target:
+            return True
+    return False
+
+
+def test_scf_model_is_flat_over_the_prior_or_has_no_solution():
+    from SERTAO.scalar_field import PowerLawPotential
+    from theory_models import scalar_field_run as M
+    rng = np.random.default_rng(0)
+    lo, hi = np.array(list(M.PRIORS.values())).T
+    z = np.array([0.0, 0.5, 2.0, 1090.0])
+    for t in lo + (hi - lo) * rng.random((150, len(lo))):
+        p = dict(zip(M.PRIORS, t))
+        H = M.H_model(z, p)
+        if np.all(np.isnan(H)):
+            pot = PowerLawPotential(p["n_pot"], p["lambda_phi"])
+            assert not _thawing_solution_exists(pot, p), p
+            continue
+        assert np.all(np.isfinite(H)) and abs(H[0] / p["H0"] - 1) < 1e-8, p
+        assert np.isclose(M.H_model(0.5, p), H[1], rtol=1e-14)
+
+
+def test_scf_oscillating_solutions_are_rejected():
+    """Steep potentials without a thawing solution: flatness is only reached
+    with a huge amplitude, after the field has crossed the minimum of V."""
+    from SERTAO.scalar_field import PowerLawPotential, Quintessence
+    for H0, Oc, Ob, lam, n in ((86.8466, 0.1342, 0.0381, 1.8929, 1.3635),
+                               (65.4101, 0.2339, 0.0580, 1.2368, 1.2008),
+                               (72.3168, 0.3707, 0.0347, 1.5073, 1.2510),
+                               (69.9754, 0.1004, 0.0217, 1.7066, 1.5107)):
+        p = {"H0": H0, "Omega_cdm": Oc, "Omega_b": Ob}
+        assert not _thawing_solution_exists(PowerLawPotential(n, lam), p)
+        _raises(ValueError, Quintessence, PowerLawPotential(n, lam), p)
+
+
+def test_scf_unphysical_points_are_rejected():
+    from SERTAO.engine import LikelihoodEngine
+    from SERTAO.scalar_field import (ExponentialPotential, PowerLawPotential,
+                                     PNGBPotential, Quintessence)
+    from theory_models import scalar_field_run as M
+    _raises(ValueError, PowerLawPotential, 1.0, 0.5)
+    _raises(ValueError, PowerLawPotential, 2.0, 0.0)
+    _raises(ValueError, PNGBPotential, 0.0, 0.5)
+    # Steep potential: the field cannot reach Omega_phi = 0.69 today
+    _raises(ValueError, Quintessence, ExponentialPotential(6.0), PLANCK)
+    # No dark energy left
+    p = {"H0": 67.0, "Omega_cdm": 0.96, "Omega_b": 0.0399,
+         "lambda_phi": 0.5, "n_pot": 2.0}
+    assert np.all(np.isnan(M.H_model(np.array([0.0, 1.0]), p)))
+    for data in (["BAO_DESI_DR2"], ["BBN"]):
+        e = LikelihoodEngine(data, DATA)
+        assert e.log_likelihood(list(p.values()), {k: 0 for k in p}, M.H_model) == -np.inf
+
+
+def test_scf_growth_and_cosmology_wrapper():
+    from SERTAO.cosmology import ScalarFieldCosmology
+    from SERTAO.scalar_field import PowerLawPotential, Quintessence
+    from theory_models import scalar_field_run as M
+    p = {**PLANCK, "lambda_phi": 1.2, "n_pot": 2.0}
+    a = ScalarFieldCosmology(Quintessence(PowerLawPotential(2.0, 1.2), p),
+                             Omega_b=p["Omega_b"], sigma8_0=0.8)
+    b = _cosmo(M, p, sigma8_0=0.8)
+    z = np.array([0.0, 0.5, 1.0, 2.0])
+    D, f = _exact_growth(a.H, a.Omega_m, a.H0, z)
+    assert np.allclose(a.growth_factor(z), D, rtol=2e-4)
+    assert np.allclose(a.growth_rate(z), f, rtol=5e-4)
+    assert np.allclose(a.fsigma8(z), b.fsigma8(z), rtol=1e-12)
+    assert np.allclose(a.DM(z[1:]), b.DM(z[1:]), rtol=1e-12)
+    assert a.rd_sound_horizon() == b.rd_sound_horizon()
+
+
+# ================================================================
+
+if __name__ == "__main__":
+    warnings.simplefilter("ignore")
+    fails = 0
+    tests = [(k, v) for k, v in list(globals().items()) if k.startswith("test_")]
+    for name, fn in tests:
+        try:
+            fn(); print(f"  PASS  {name}")
+        except Skip as e:
+            print(f"  SKIP  {name}  ({e})")
+        except Exception as e:
+            fails += 1; print(f"  FAIL  {name}  -> {type(e).__name__}: {e}")
+    print(f"\n  {len(tests)} tests, {fails} failed")
+    sys.exit(bool(fails))

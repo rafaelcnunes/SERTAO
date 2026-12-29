@@ -63,101 +63,21 @@ SKIP = f"{YELLOW}SKIP{RESET}"
 
 
 # ================================================================
-# Mock cosmology (no CLASS needed)
+# Test cosmology: the LCDM model shipped with SERTAO
 # ================================================================
 
-class MockCosmology:
-    """
-    Analytic flat LCDM for offline likelihood testing.
-    Mimics the GenericCosmology interface used by all likelihoods.
-    """
-    c = 299792.458
-
-    def __init__(self, H0=67.36, Omega_m=0.315, Omega_b=0.0493,
-                 sigma8=0.811, Neff=3.044):
-        self.H0      = H0
-        self.h       = H0 / 100.0
-        self.Omega_m = Omega_m
-        self.Omega_b = Omega_b
-        self.Omega_L = 1.0 - Omega_m
-        self.sigma8_0 = sigma8
-        self.Neff    = Neff
-        self.omega_m = Omega_m * self.h**2
-        self.omega_b = Omega_b * self.h**2
-
-        # Distance cache
-        self._zg = np.linspace(0.0, 1200.0, 50_000)
-        Hg = self._Hfunc(self._zg)
-        dc = self.c / Hg
-        self._cg = np.zeros_like(self._zg)
-        self._cg[1:] = np.cumsum(0.5*(dc[:-1]+dc[1:])*np.diff(self._zg))
-
-        # Growth
-        self._precompute_growth()
-
-    def _Hfunc(self, z):
-        return self.H0 * np.sqrt(self.Omega_m*(1+z)**3 + self.Omega_L)
-
-    def H(self, z):     return float(self._Hfunc(z))
-    def Hubble(self, z):return float(self._Hfunc(z))
-
-    def DM(self, z):
-        distance = np.interp(z, self._zg, self._cg)
-        return float(distance) if np.ndim(distance) == 0 else distance
-
-    def DL(self, z):
-        return (1.0 + z) * self.DM(z)
-
-    def DA(self, z):
-        return self.DM(z) / (1.0 + z)
-
-    def DH(self, z):
-        return self.c / self._Hfunc(z)
-
-    def DV(self, z):
-        DM = self.DM(z); DH = self.DH(z)
-        return (DM**2 * z * DH)**(1/3)
-
-    def comoving_distance(self, z):
-        return self.DM(z)
-
-    def distance_modulus(self, z):
-        return 5.0 * np.log10(self.DL(z)) + 25.0
-
-    def rd_sound_horizon(self):
-        return (147.05
-                * (self.omega_m / 0.1432)**(-0.23)
-                * (self.Neff    / 3.044) **(-0.10)
-                * (self.omega_b / 0.02236)**(-0.13))
-
-    def _precompute_growth(self):
-        from scipy.integrate import solve_ivp
-        from scipy.interpolate import interp1d
-        a_ini = 1/(1+50)
-        ag = np.logspace(np.log10(a_ini), 0, 300)
-        def ode(a, y):
-            D, dD = y
-            z  = 1/a - 1
-            H  = self._Hfunc(z)
-            Om = self.Omega_m*(1+z)**3*(self.H0/H)**2
-            return [dD, -(3/a - 1.5*Om/a)*dD + 1.5*Om*D/a**2]
-        sol = solve_ivp(ode, [a_ini, 1.0], [a_ini, 1.0], t_eval=ag,
-                        method='DOP853', rtol=1e-8, atol=1e-10)
-        D = sol.y[0] / sol.y[0][-1]
-        f = ag * sol.y[1] / sol.y[0]
-        from scipy.interpolate import interp1d
-        zg = (1/ag - 1)[::-1]
-        self._D_interp = interp1d(zg, D[::-1], kind='cubic',
-                                  bounds_error=False, fill_value=(D[0], D[-1]))
-        self._f_interp = interp1d(zg, f[::-1], kind='cubic',
-                                  bounds_error=False, fill_value=(f[0], f[-1]))
-
-    def growth_factor(self, z):  return self._D_interp(np.atleast_1d(z))
-    def growth_rate(self, z):    return self._f_interp(np.atleast_1d(z))
-    def sigma8(self, z):         return self.sigma8_0 * self._D_interp(np.atleast_1d(z))
-    def fsigma8(self, z):        return self._f_interp(np.atleast_1d(z)) * self.sigma8(z)
-    def Omega_m_z(self, z):
-        return self.Omega_m*(1+z)**3*(self.H0/self._Hfunc(z))**2
+def make_cosmo(H0=67.36, Omega_m=0.315, Omega_b=0.0493,
+               sigma8=0.811, Neff=3.044, sum_m=0.06):
+    """Flat LCDM as built by the engine. Omega_m includes the neutrinos."""
+    from SERTAO.cosmology import GenericCosmology
+    from theory_models.LCDM import H_model
+    omega_nu = sum_m / 93.14
+    Omega_cb = Omega_m - omega_nu / (H0 / 100.0)**2
+    p = dict(H0=H0, Omega_b=Omega_b, Omega_cdm=Omega_cb - Omega_b,
+             Neff=Neff, sum_m=sum_m)
+    return GenericCosmology(lambda z: H_model(z, p), H0=H0, Omega_m=Omega_cb,
+                            Omega_b=Omega_b, sigma8_0=sigma8, Neff=Neff,
+                            omega_nu=omega_nu)
 
 
 # ================================================================
@@ -219,8 +139,8 @@ def assert_chi2_range(logL, n_data, name=""):
 
 PLANCK = dict(H0=67.36, Omega_m=0.315, Omega_b=0.0493,
               sigma8=0.811, Neff=3.044)
-cosmo_fid  = MockCosmology(**PLANCK)
-cosmo_bad  = MockCosmology(H0=50.0, Omega_m=0.5, Omega_b=0.07,
+cosmo_fid  = make_cosmo(**PLANCK)
+cosmo_bad  = make_cosmo(H0=50.0, Omega_m=0.5, Omega_b=0.07,
                             sigma8=0.6, Neff=3.044)
 
 
@@ -266,8 +186,7 @@ def test_cmb_fiducial():
     logL, chi2 = cmb.loglike(cosmo_fid)
     assert_finite(logL)
     assert_negative(logL)
-    # CMB theta* chi2 can be large (tight compressed covariance)
-    assert np.isfinite(logL) and logL <= 0, f"CMBTheta logL={logL}"
+    assert chi2 < 10.0, f"Planck cosmology is a bad fit to the CMB: chi2={chi2:.1f}"
     return f"logL={logL:.4f}, chi2={chi2:.4f}"
 
 def test_cmb_theory_vector():
@@ -295,27 +214,31 @@ def test_cmb_sensitivity():
 # 3. BAO DESI
 # ================================================================
 
-def test_bao_desi_fiducial():
-    from likelihoods.BAO_desi import desi_likelihood
+def _desi(release):
+    from likelihoods.BAO_DESI import DESIBAOLikelihood
+    return DESIBAOLikelihood(release, DATA_DIR).loglkl
+
+def test_bao_desi_fiducial(release):
+    desi_likelihood = _desi(release)
     logL, chi2 = desi_likelihood(cosmo_fid)
     assert_finite(logL)
     assert_negative(logL)
-    assert_chi2_range(logL, 7, "BAO_DESI")
+    assert_chi2_range(logL, 13, "BAO_DESI")
     return f"logL={logL:.4f}, chi2={chi2:.4f}"
 
-def test_bao_desi_sensitivity():
-    from likelihoods.BAO_desi import desi_likelihood
+def test_bao_desi_sensitivity(release):
+    desi_likelihood = _desi(release)
     logL_good, _ = desi_likelihood(cosmo_fid)
     logL_bad,  _ = desi_likelihood(cosmo_bad)
     assert_worsens(logL_good, logL_bad, "BAO_DESI")
     return f"Δ logL = {logL_good - logL_bad:.2f}"
 
-def test_bao_desi_rd_sensitivity():
+def test_bao_desi_rd_sensitivity(release):
     """r_d shift should change logL."""
-    from likelihoods.BAO_desi import desi_likelihood
+    desi_likelihood = _desi(release)
     logL_1, _ = desi_likelihood(cosmo_fid)
     # Shift omega_b to change r_d
-    cosmo_rd = MockCosmology(H0=67.36, Omega_m=0.315, Omega_b=0.070)
+    cosmo_rd = make_cosmo(H0=67.36, Omega_m=0.315, Omega_b=0.070)
     logL_2, _ = desi_likelihood(cosmo_rd)
     assert logL_1 != logL_2, "BAO_DESI not sensitive to r_d change"
     return f"logL Planck={logL_1:.3f}, shifted Ob={logL_2:.3f}"
@@ -604,12 +527,12 @@ def test_dovekie_mu_formula():
 # ================================================================
 
 def test_engine_bbn_bao():
-    """End-to-end: engine assembles logL correctly for BBN + BAO_DESI."""
+    """End-to-end: engine assembles logL correctly for BBN + BAO_DESI_DR2."""
     from engine import LikelihoodEngine
     from cosmology import GenericCosmology
 
     engine = LikelihoodEngine(
-        datasets=["BBN", "BAO_DESI"],
+        datasets=["BBN", "BAO_DESI_DR2"],
         data_dir=DATA_DIR,
         use_cache=True,
     )
@@ -635,7 +558,7 @@ def test_engine_bbn_bao():
 
     assert_finite(logL_good)
     assert_negative(logL_good)
-    assert_worsens(logL_good, logL_bad, "Engine BBN+BAO_DESI")
+    assert_worsens(logL_good, logL_bad, "Engine BBN+BAO_DESI_DR2")
 
     # Test cache: second call must return same value
     logL_cached = engine.log_likelihood(theta_good, priors, H_model)
@@ -666,12 +589,12 @@ def test_gradient_bbn():
     assert logL_peak > logL_lo,  "BBN: logL did not fall below peak"
     return f"peak={logL_peak:.4f} | hi={logL_hi:.4f} | lo={logL_lo:.4f}"
 
-def test_gradient_bao_desi():
+def test_gradient_bao_desi(release):
     """logL degrades smoothly as H0 moves away from best-fit."""
-    from likelihoods.BAO_desi import desi_likelihood
+    desi_likelihood = _desi(release)
     logLs = []
     for H0 in [55, 60, 67.36, 75, 82]:
-        cosmo = MockCosmology(H0=H0, Omega_m=0.315, Omega_b=0.0493)
+        cosmo = make_cosmo(H0=H0, Omega_m=0.315, Omega_b=0.0493)
         logL, _ = desi_likelihood(cosmo)
         logLs.append(logL)
     # Planck value (index 2) should be best or close to best
@@ -699,10 +622,12 @@ TESTS = [
     ("CMBTheta / sensitivity",     test_cmb_sensitivity),
 
     # BAO DESI
-    ("BAO_DESI / fiducial logL",   test_bao_desi_fiducial),
-    ("BAO_DESI / sensitivity",     test_bao_desi_sensitivity),
-    ("BAO_DESI / r_d sensitivity", test_bao_desi_rd_sensitivity),
-    ("BAO_DESI / gradient H0",     test_gradient_bao_desi),
+    *[(f"BAO_DESI_{r} / {label}", lambda fn=fn, r=r: fn(r))
+      for r in ("DR1", "DR2")
+      for label, fn in (("fiducial logL",   test_bao_desi_fiducial),
+                        ("sensitivity",     test_bao_desi_sensitivity),
+                        ("r_d sensitivity", test_bao_desi_rd_sensitivity),
+                        ("gradient H0",     test_gradient_bao_desi))],
 
     # BAO 2D (needs data file)
     ("BAO_2D / fiducial logL",     test_bao_2d_fiducial),
@@ -740,7 +665,7 @@ TESTS = [
     ("DES_Dovekie / mu formula",        test_dovekie_mu_formula),
 
     # Engine
-    ("Engine / BBN + BAO_DESI",    test_engine_bbn_bao),
+    ("Engine / BBN + BAO_DESI_DR2",    test_engine_bbn_bao),
 ]
 
 
