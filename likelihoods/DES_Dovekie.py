@@ -24,24 +24,26 @@ import os
 import numpy as np
 import pandas as pd
 
-try:
-    import numexpr as ne
-    _NE = True
-except ImportError:
-    _NE = False   # graceful fallback to numpy (no accuracy loss)
+import scipy.linalg as la
+
+from likelihoods.compressed_sne import CompressedSNe
 
 
 class DESDovekieLikelihood:
     """
     DES-Dovekie Type Ia Supernova likelihood (arXiv:2511.07517).
+
+    compress : evaluate chi2 with CompressedSNe (error < 0.005) instead of
+               the full covariance
     """
 
-    C_LIGHT = 299792.458   # km/s
-
-    def __init__(self, data_dir='.', z_min=0.0):
+    def __init__(self, data_dir='.', z_min=0.0, compress=True):
         self.data_dir = data_dir
         self.z_min    = z_min
+        self.compress = compress
         self._load_and_preprocess()
+        self._compressed = CompressedSNe(self.zHD, self.zHEL, self.MU - 25.0,
+                                         lambda x: la.cholesky(self.inv_cov) @ x)
 
     # ── Data loading ──────────────────────────────────────────────
 
@@ -125,13 +127,23 @@ class DESDovekieLikelihood:
 
     def loglkl(self, cosmo, M):
         """
-        Core likelihood computation.
+        (logL, chit2), see loglkl_full. logL does not depend on M, which is
+        marginalised analytically.
+        """
+        if not self.compress:
+            return self.loglkl_full(cosmo, M)
+        r, ones = self._compressed.residuals(cosmo, M), self._compressed.offset
+        chit2 = float(r @ r)
+        chi2  = chit2 - (r @ ones)**2 / self.C_sum + np.log(self.C_sum / (2.0 * np.pi))
+        return -0.5 * chi2, chit2
+
+    def loglkl_full(self, cosmo, M):
+        """
+        Likelihood with the full covariance matrix.
 
         Theory distance modulus (paper eq. 7):
-            mu_th = 5 * log10( (1+zHEL) * (c/H0) * DM(zHD) ) + 25
+            mu_th = 5 * log10( (1+zHEL) * DM(zHD) / Mpc ) + 25
 
-        Note on units:
-            DM is in Mpc. The factor c/H0 converts to Mpc.
             The factor (1+zHEL) is the kinematic Doppler correction
             for the heliocentric-to-CMB frame conversion.
 
@@ -142,18 +154,8 @@ class DESDovekieLikelihood:
             C_sum  = Σ_{ij} C^{-1}_{ij}    [scalar, pre-computed]
             chi2   = chit2 - B^2/C_sum + log(C_sum / 2π)
         """
-        # Comoving distance at CMB-frame redshifts
-        DM = cosmo.DM(self.zHD)   # shape (n_sne,)
-
-        # Theory distance modulus
-        # D_l = (1+zHEL) * DM  [using paper eq. 7: D_l = (1+z_obs)*chi(z_CMB)]
-        c   = self.C_LIGHT
-        H0  = cosmo.H0
-
-        # D_l = (1+zHEL) * DM(zHD)   [Mpc]
-        # mu  = 5 * log10(D_l / 10 pc) + 25  = 5 * log10(D_l) + 25
-        # (cosmo.DM already returns Mpc — do NOT multiply by c/H0)
-        mu_theory = 5.0 * np.log10(self._one_plus_zHEL * DM) + 25.0
+        # D_l = (1+zHEL) * D_M(zHD)   [Mpc]
+        mu_theory = 5.0 * np.log10(self._one_plus_zHEL * cosmo.DM(self.zHD)) + 25.0
 
         # Residuals: data − theory − M
         delta = self.MU - M - mu_theory

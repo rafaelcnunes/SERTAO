@@ -293,6 +293,43 @@ def test_configuration_errors_are_reported_without_traceback():
                 raise AssertionError(argv)
 
 
+def test_full_supernova_covariance_can_be_requested():
+    sne = _replace("[CC, BBN]", "[Pantheon+, BBN]").replace(
+        "  H0:", "  M_B: [-21, -18]\n  H0:")
+    assert _load(sne).compress_sne is True
+    c = _load(sne + "compress_sne: false\n")
+    assert c.compress_sne is False and "compress_sne: false" in c.to_yaml()
+    _refused(sne + "compress_sne: 3\n", "compress_sne")
+
+    H = load_model("LCDM").H_model
+    lnL, err = [], []
+    for compress in (True, False):
+        e = LikelihoodEngine(c.datasets, DATA, fixed_params=c.fixed,
+                             compress_sne=compress)
+        x = {"M_B": -19.4, "H0": 68.0, "Omega_b": 0.048}
+        x = [x[k] for k in c.priors]
+        lnL.append(e.log_likelihood(x, c.priors, H))
+        err.append(e.sne_compression_error(x, c.priors, H))
+    assert 0 < abs(lnL[0] - lnL[1]) < 5e-3
+    assert np.isclose(err[0], 2 * abs(lnL[0] - lnL[1]), rtol=1e-3) and err[1] == 0.0
+    # Nothing to compress
+    e = LikelihoodEngine(["CC"], DATA, fixed_params=c.fixed)
+    assert e.sne_compression_error(x, c.priors, H) is None
+
+
+def test_one_blas_thread_per_process():
+    """Several MPI processes with many threads each are ~5 times slower."""
+    import subprocess
+    code = "import run, os; print(os.environ['OMP_NUM_THREADS'])"
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_NUM_THREADS")}
+    def out(**extra):
+        return subprocess.run([sys.executable, "-c", code], cwd=ROOT, text=True,
+                              env={**env, **extra}, capture_output=True,
+                              check=True).stdout.strip()
+    assert out() == "1"
+    assert out(OMP_NUM_THREADS="3") == "3"       # the user's choice is kept
+
+
 def test_model_shortcut_uses_the_file_in_configs():
     path = run.config_path(None, "LCDM")
     assert os.path.samefile(path, os.path.join(ROOT, "configs", "LCDM.yaml"))

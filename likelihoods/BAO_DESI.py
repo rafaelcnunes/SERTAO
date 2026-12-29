@@ -31,6 +31,7 @@ class DESIBAOLikelihood:
         self.z        = np.array([float(r[0]) for r in rows])
         self.data     = np.array([float(r[1]) for r in rows])
         self.quantity = [r[2].split("_")[0] for r in rows]      # DV | DM | DH
+        self._which   = [("DV", "DM", "DH").index(q) for q in self.quantity]
         self.cov      = np.loadtxt(base + "_cov.txt")
 
         n = len(self.data)
@@ -40,8 +41,9 @@ class DESIBAOLikelihood:
         self.invcov = np.linalg.inv(self.cov)
 
     def get_theory_vector(self, cosmo):
-        dist = {q: getattr(cosmo, q)(self.z) for q in set(self.quantity)}
-        return (np.array([dist[q][i] for i, q in enumerate(self.quantity)])
+        DM, DH = cosmo.DM(self.z), cosmo.DH(self.z)
+        dist = {"DM": DM, "DH": DH, "DV": (DM**2 * self.z * DH)**(1.0 / 3.0)}
+        return (np.choose(self._which, [dist[q] for q in ("DV", "DM", "DH")])
                 / cosmo.rd_sound_horizon())
 
     def loglkl(self, cosmo):

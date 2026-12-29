@@ -24,7 +24,9 @@ crossed the minimum of V and oscillates; that is no longer a thawing dark
 energy and is not considered a solution here.
 
 New potential: subclass Potential, set `lam` and `phi_ini`, and return
-(V, V') from __call__, with V(phi_ini) = 1.
+(V, V') from __call__, with V(phi_ini) = 1. That is enough. To make it as fast
+as the potentials below (~30 times), write it instead as a function of
+(phi, args) decorated with @compiled, and set `kernel` and `args`.
 """
 
 import math
@@ -34,11 +36,21 @@ from scipy.interpolate import CubicHermiteSpline
 
 from SERTAO.neutrinos import light_species
 
+try:
+    from numba import njit
+    compiled = njit(error_model="numpy")
+except ImportError:                       # same results, ~30 times slower
+    def compiled(function):
+        return function
+
 
 # ── Potentials ────────────────────────────────────────────────────
 
 class Potential:
     """V(phi), with V(phi_ini) = 1 and |V'(phi_ini)| = lam."""
+
+    kernel = None       # compiled function (phi, args) -> (V, dV/dphi)
+    args   = ()         # tuple of floats
 
     def __init__(self, lam, phi_ini):
         if not lam > 0.0:
@@ -48,52 +60,114 @@ class Potential:
 
     def __call__(self, phi):
         """Return (V, dV/dphi)."""
-        raise NotImplementedError
+        if self.kernel is None:
+            raise NotImplementedError
+        return self.kernel(float(phi), self.args)
+
+
+@compiled
+def _exponential(phi, args):
+    lam, = args
+    V = math.exp(-lam * phi)
+    return V, -lam * V
+
+
+@compiled
+def _power_law(phi, args):
+    n, lam, phi_ini = args
+    x = abs(phi) / phi_ini
+    return x**n, math.copysign(lam * x**(n - 1.0), phi)
+
+
+@compiled
+def _pngb(phi, args):
+    f, norm = args
+    t = phi / f
+    return norm * (1.0 + math.cos(t)), -norm * math.sin(t) / f
 
 
 class ExponentialPotential(Potential):
     """V ∝ exp(-lam phi). The slope is constant."""
 
+    kernel = staticmethod(_exponential)
+
     def __init__(self, lam):
         super().__init__(lam, 0.0)
-
-    def __call__(self, phi):
-        V = math.exp(-self.lam * phi)
-        return V, -self.lam * V
+        self.args = (self.lam,)
 
 
 class PowerLawPotential(Potential):
     """V ∝ |phi|^n, n > 1. The field starts at phi = n/lam and rolls to 0."""
+
+    kernel = staticmethod(_power_law)
 
     def __init__(self, n, lam):
         if not n > 1.0:
             raise ValueError(f"PowerLawPotential requires n > 1, got {n}")
         self.n = float(n)
         super().__init__(lam, n / lam if lam else 0.0)
-
-    def __call__(self, phi):
-        x = abs(phi) / self.phi_ini
-        d = self.lam * x**(self.n - 1.0)
-        return x**self.n, math.copysign(d, phi)
+        self.args = (self.n, self.lam, self.phi_ini)
 
 
 class PNGBPotential(Potential):
     """V ∝ 1 + cos(phi/f)  (pseudo-Nambu-Goldstone boson)."""
+
+    kernel = staticmethod(_pngb)
 
     def __init__(self, f, lam):
         if not f > 0.0:
             raise ValueError(f"PNGBPotential requires f > 0, got {f}")
         self.f = float(f)
         super().__init__(lam, 2.0 * f * math.atan(lam * f))
-        self._norm = 1.0 / (1.0 + math.cos(self.phi_ini / f))
-
-    def __call__(self, phi):
-        t = phi / self.f
-        return (self._norm * (1.0 + math.cos(t)),
-                -self._norm * math.sin(t) / self.f)
+        self.args = (self.f, 1.0 / (1.0 + math.cos(self.phi_ini / f)))
 
 
 # ── Background solution ───────────────────────────────────────────
+
+def _rk4(potential, args, phi, alpha, h, bg):
+    """
+    Integrate the field over the grid of `bg` (matter + radiation at the nodes
+    and midpoints of the steps). Returns phi, q, V and V' at the nodes.
+    """
+    n   = (len(bg) - 1) // 2
+    out = np.empty((4, n + 1))
+
+    # Slow-roll solution in matter domination, q ∝ a^(3/2)
+    V, dV = potential(phi, args)
+    q = -2.0 / 3.0 * alpha * dV / math.sqrt(bg[0])
+    out[0, 0], out[1, 0], out[2, 0], out[3, 0] = phi, q, V, dV
+
+    for i in range(n):
+        f1 = f2 = f3 = g1 = g2 = g3 = 0.0
+        for k in range(4):
+            # Stage k: position, and matter + radiation at the same time
+            if k == 0:
+                x, y, rho = phi, q, bg[2*i]
+            elif k == 1:
+                x, y, rho = phi + 0.5*h*f1, q + 0.5*h*g1, bg[2*i + 1]
+            elif k == 2:
+                x, y, rho = phi + 0.5*h*f2, q + 0.5*h*g2, bg[2*i + 1]
+            else:
+                x, y, rho = phi + h*f3, q + h*g3, bg[2*i + 2]
+            V, dV = potential(x, args)
+            E  = math.sqrt(rho + y*y/6.0 + alpha*V)
+            fk = y / E
+            gk = -3.0 * (y + alpha*dV/E)
+            if k == 0:
+                f1, g1 = fk, gk
+            elif k == 1:
+                f2, g2 = fk, gk
+            elif k == 2:
+                f3, g3 = fk, gk
+        phi += h * (f1 + 2.0*(f2 + f3) + fk) / 6.0
+        q   += h * (g1 + 2.0*(g2 + g3) + gk) / 6.0
+        V, dV = potential(phi, args)
+        out[0, i+1], out[1, i+1], out[2, i+1], out[3, i+1] = phi, q, V, dV
+    return out
+
+
+_rk4_compiled = compiled(_rk4)
+
 
 class Quintessence:
     """
@@ -131,11 +205,10 @@ class Quintessence:
 
         # Matter + radiation at the nodes and midpoints of the RK4 steps
         self._N  = np.linspace(-math.log1p(self._Z_INI), 0.0, 2 * self._STEPS + 1)
-        self._bg = self._matter_radiation(np.expm1(-self._N)).tolist()
+        self._bg = self._matter_radiation(np.expm1(-self._N))
 
         self.alpha = self._find_amplitude()
-        phi, q = map(np.array, self._integrate(self.alpha))
-        V, dV  = np.array([potential(x) for x in phi]).T
+        phi, q, V, dV = self._integrate(self.alpha)
         if np.any(dV * dV[0] <= 0.0):
             raise ValueError("Flatness is only reached after the field has "
                              "crossed the minimum of the potential")
@@ -148,34 +221,16 @@ class Quintessence:
                 + light_species(z, self.p, self.nu_config)[0])
 
     def _integrate(self, alpha):
-        """RK4 from z = _Z_INI to today. Returns the lists phi, q."""
-        pot, bg, sqrt = self.potential, self._bg, math.sqrt
-        h = self._N[2] - self._N[0]
-
-        def rhs(phi, q, rho):
-            V, dV = pot(phi)
-            E = sqrt(rho + q * q / 6.0 + alpha * V)
-            return q / E, -3.0 * (q + alpha * dV / E)
-
-        # Slow-roll solution in matter domination, q ∝ a^(3/2)
-        phi = pot.phi_ini
-        q   = -2.0 / 3.0 * alpha * pot(phi)[1] / sqrt(bg[0])
-        phis, qs = [phi], [q]
-        for i in range(0, 2 * self._STEPS, 2):
-            f1, g1 = rhs(phi, q, bg[i])
-            f2, g2 = rhs(phi + 0.5 * h * f1, q + 0.5 * h * g1, bg[i + 1])
-            f3, g3 = rhs(phi + 0.5 * h * f2, q + 0.5 * h * g2, bg[i + 1])
-            f4, g4 = rhs(phi + h * f3, q + h * g3, bg[i + 2])
-            phi += h * (f1 + 2.0 * (f2 + f3) + f4) / 6.0
-            q   += h * (g1 + 2.0 * (g2 + g3) + g4) / 6.0
-            phis.append(phi)
-            qs.append(q)
-        return phis, qs
+        """RK4 from z = _Z_INI to today: arrays phi, q, V and V'."""
+        pot, h = self.potential, self._N[2] - self._N[0]
+        if pot.kernel is None:
+            return _rk4(lambda phi, _: pot(phi), (), pot.phi_ini, alpha, h, self._bg)
+        return _rk4_compiled(pot.kernel, pot.args, pot.phi_ini, alpha, h, self._bg)
 
     def _excess(self, alpha):
         """Omega_phi today minus the value required by flatness."""
-        phi, q = self._integrate(alpha)
-        return q[-1]**2 / 6.0 + alpha * self.potential(phi[-1])[0] - self._target
+        _, q, V, _ = self._integrate(alpha)
+        return q[-1]**2 / 6.0 + alpha * V[-1] - self._target
 
     def _find_amplitude(self):
         """
@@ -205,31 +260,35 @@ class Quintessence:
                          "required by flatness")
 
     def _interpolate(self, phi, q, V, dV):
-        """Hermite splines in N, using the exact derivatives."""
-        N, bg = self._N[::2], np.array(self._bg[::2])
+        """Nodal values and exact derivatives in N, for Hermite splines."""
         rho = q**2 / 6.0 + self.alpha * V
-        E   = np.sqrt(bg + rho)
-        self._phi = CubicHermiteSpline(N, phi, q / E)
-        self._q   = CubicHermiteSpline(N, q, -3.0 * (q + self.alpha * dV / E))
-        self._rho = CubicHermiteSpline(N, rho, -q**2)
+        E   = np.sqrt(self._bg[::2] + rho)
+        self._nodes = {
+            "phi": (phi, q / E),
+            "q":   (q, -3.0 * (q + self.alpha * dV / E)),
+            "rho": (rho, -q**2),
+        }
+        self._splines = {}
 
     # ── Background quantities (scalar or array z >= 0) ────────────
 
-    def _eval(self, spline, z):
+    def _eval(self, name, z):
         """Beyond _Z_INI the field is frozen."""
-        return spline(-np.log1p(np.minimum(z, self._Z_INI)))[()]
+        if name not in self._splines:
+            self._splines[name] = CubicHermiteSpline(self._N[::2], *self._nodes[name])
+        return self._splines[name](-np.log1p(np.minimum(z, self._Z_INI)))[()]
 
     def phi(self, z):
         """Field value in reduced Planck masses."""
-        return self._eval(self._phi, z)
+        return self._eval("phi", z)
 
     def rho_phi(self, z):
         """rho_phi(z) in units of TODAY's critical density."""
-        return self._eval(self._rho, z)
+        return self._eval("rho", z)
 
     def w_phi(self, z):
         """Equation of state P_phi / rho_phi."""
-        return self._eval(self._q, z)**2 / (3.0 * self.rho_phi(z)) - 1.0
+        return self._eval("q", z)**2 / (3.0 * self.rho_phi(z)) - 1.0
 
     def _E2(self, z):
         return self._matter_radiation(z) + self.rho_phi(z)

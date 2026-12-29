@@ -39,7 +39,7 @@ class CC:
 
     def __call__(self, cosmo):
 
-        H_theo = np.array([cosmo.H(zi) for zi in self.z])
+        H_theo = cosmo.c / cosmo.DH(self.z)
 
         delta = H_theo - self.H_obs
         chi2  = delta @ self.invcov @ delta

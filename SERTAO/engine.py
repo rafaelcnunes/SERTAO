@@ -116,6 +116,11 @@ class LikelihoodEngine:
     "DES_Dovekie"    DES-Dovekie SNe Ia (1820 SNe Ia, 0.025<z<1.14).
                      M is analytically marginalized — no nuisance parameter needed.
                      Cannot be combined with Pantheon+ or Union3.
+
+    compress_sne : evaluate Pantheon+ and DES_Dovekie from ~60 distances
+                   (error < 0.005 in chi2) instead of the full covariance.
+                   False is ~5-10 times slower; only needed if H(z) has
+                   features narrower than ~0.03 in ln(1+z).
     """
 
     _KNOWN_DATASETS = {
@@ -134,6 +139,7 @@ class LikelihoodEngine:
         use_cache=True,
         cache_maxsize=50_000,
         fixed_params=None,
+        compress_sne=True,
     ):
         self.datasets  = list(datasets)
         self.data_dir  = data_dir
@@ -157,10 +163,10 @@ class LikelihoodEngine:
         self.rsd      = RSDFastLikelihood(data_dir)           if "RSD"           in datasets else None
         self.f        = fFastLikelihood(data_dir)             if "f"             in datasets else None
         self.fs_desi  = FSDESILikelihood(data_dir)            if "FS_DESI"       in datasets else None
-        self.pp       = PantheonPlusLikelihood(data_dir)      if "Pantheon+"     in datasets else None
-        self.pps      = PantheonPlusSHOESLikelihood(data_dir) if "Pantheon+SHOES" in datasets else None
+        self.pp       = PantheonPlusLikelihood(data_dir, compress=compress_sne)      if "Pantheon+"     in datasets else None
+        self.pps      = PantheonPlusSHOESLikelihood(data_dir, compress=compress_sne) if "Pantheon+SHOES" in datasets else None
         self.u3       = Union3Likelihood(data_dir)            if "Union3"        in datasets else None
-        self.dov      = DESDovekieLikelihood(data_dir)        if "DES_Dovekie"   in datasets else None
+        self.dov      = DESDovekieLikelihood(data_dir, compress=compress_sne)        if "DES_Dovekie"   in datasets else None
         self.bao_desi = DESIBAOLikelihood(bao[0][-3:], data_dir) if bao else None
 
         # ── Parameter index cache (set on first call) ─────────
@@ -221,6 +227,17 @@ class LikelihoodEngine:
         p.update(zip(priors.keys(), theta))
         return p
 
+    def _cosmology(self, p, H_model):
+        return GenericCosmology(
+            lambda z: H_model(z, p),
+            H0=p["H0"],
+            Omega_m=p["Omega_m"],
+            Omega_b=p["Omega_b"],
+            sigma8_0=p.get("sigma8", self._fixed["sigma8"]),
+            Neff=p.get("Neff", self._fixed.get("Neff", 3.044)),
+            omega_nu=p["sum_m"] / 93.14,
+        )
+
     def _early_omega_m_guard(self, theta):
         if self._idx_cdm is None and self._idx_b is None:
             return False
@@ -246,6 +263,19 @@ class LikelihoodEngine:
 
     def clear_cache(self):
         self._cache.clear()
+
+    def sne_compression_error(self, theta, priors, H_model):
+        """
+        |chi2 compressed - chi2 full| of the supernovae at one point, or None
+        without a compressed sample. It is large if H(z) has sharp features.
+        """
+        lik = self.pp or self.pps or self.dov
+        if lik is None:
+            return None
+        p = self._build_params(priors, theta)
+        p["Omega_m"] = p["Omega_cdm"] + p["Omega_b"]
+        cosmo, M = self._cosmology(p, H_model), p.get("M_B", 0.0)
+        return 2.0 * abs(lik.loglkl(cosmo, M)[0] - lik.loglkl_full(cosmo, M)[0])
 
     # ----------------------------------------------------------
 
@@ -301,23 +331,10 @@ class LikelihoodEngine:
                 print("[engine] rejected by pre_check")
             return -np.inf
 
-        # ── Build cosmology object ────────────────────────────
-        cosmo = GenericCosmology(
-            lambda z, _p=p: H_model(z, _p),
-            H0=p["H0"],
-            Omega_m=p["Omega_m"],
-            Omega_b=p["Omega_b"],
-            sigma8_0=p.get("sigma8", self._fixed["sigma8"]),
-            Neff=p.get("Neff", self._fixed.get("Neff", 3.044)),
-            omega_nu=p["sum_m"] / 93.14,
-        )
+        cosmo = self._cosmology(p, H_model)
 
-        # Pre-warm distance cache to z=4 in one build, preventing
-        # multiple cache rebuilds when BAO/CC/RSD call DM(z) individually.
-        cosmo._build_distance_cache(4.0)
-
-        # H_model returns nan (stored as inf) where the model is unphysical
-        if not np.all(np.isfinite(cosmo._distance_cache["H"])):
+        # H_model returns nan where the model is unphysical
+        if not np.all(np.isfinite(cosmo.distance_grid()[1])):
             if debug:
                 print("[engine] rejected: H(z) is not finite")
             return -np.inf

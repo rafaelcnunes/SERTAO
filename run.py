@@ -30,6 +30,11 @@ import argparse
 import os
 import sys
 
+# One BLAS thread per process: the matrices are small, and MPI processes with
+# several threads each compete for the same cores. Must precede numpy.
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_name, "1")
+
 # ── Make sure SERTAO package and theory_models are importable ────
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
@@ -88,6 +93,7 @@ def main():
         datasets=cfg.datasets,
         data_dir=os.path.join(_HERE, "data"),
         fixed_params=cfg.fixed,
+        compress_sne=cfg.compress_sne,
     )
 
     try:

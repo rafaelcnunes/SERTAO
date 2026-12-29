@@ -12,6 +12,7 @@ Run configuration in YAML.
       Neff:      3.044
     sampler: {nlive: 300, dlogz: 0.1}  # optional
     output: chains/                    # optional
+    compress_sne: true                 # optional; false = full covariance
 
 Nothing is assumed silently: a missing, unused or misspelled entry raises
 ConfigError.
@@ -35,7 +36,8 @@ from SERTAO.engine import PLANCK_DEFAULTS, LikelihoodEngine
 ROOT       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT, "theory_models")
 
-_KEYS    = ("name", "model", "datasets", "params", "sampler", "output")
+_KEYS    = ("name", "model", "datasets", "params", "sampler", "output",
+            "compress_sne")
 _SAMPLER = {"nlive": 300, "dlogz": 0.1}
 _OUTPUT  = "chains"
 
@@ -71,6 +73,7 @@ class RunConfig:
     nlive:    int
     dlogz:    float
     output:   str
+    compress_sne: bool = True
     notes:    list = field(default_factory=list)     # warnings for the user
 
     @property
@@ -89,6 +92,7 @@ class RunConfig:
                        for k, v in self.params.items()},
             "sampler": {"nlive": self.nlive, "dlogz": self.dlogz},
             "output": self.output,
+            "compress_sne": self.compress_sne,
         }
         return (f"# Configuration used by run.py, "
                 f"{datetime.datetime.now():%Y-%m-%d %H:%M}\n"
@@ -209,9 +213,13 @@ def _validate(raw, overrides):
                      "counted twice and its error is underestimated. "
                      "Consider removing BBN.")
 
+    compress = raw.get("compress_sne", True)
+    if not isinstance(compress, bool):
+        raise ConfigError(f"compress_sne: expected true or false, got {compress!r}")
+
     output = str(overrides.get("output", raw.get("output") or _OUTPUT))
     return RunConfig(name, str(raw["model"]), datasets, params, int(nlive), dlogz,
-                     os.path.normpath(output), notes)
+                     os.path.normpath(output), compress, notes)
 
 
 def _params(raw, model_name, model, datasets):

@@ -435,6 +435,72 @@ def test_shapefit_slope_and_amplitude_match_class():
         assert np.allclose(r / r0, a / a0, rtol=0.01), (q, r[0] / r0[0], a / a0)
 
 
+def test_growth_with_a_sharp_transition():
+    """The spectral solution refines itself when H(z) is not smooth."""
+    from SERTAO.cosmology import GenericCosmology
+    def H(z):
+        w_step = 1 + 0.15 * np.tanh((np.log1p(z) - np.log(1.8)) / 0.03)
+        return 70 * np.sqrt(0.3 * (1 + z)**3 + 0.7 * w_step / (1 - 0.15))
+    H0 = H(0.0)
+    c = GenericCosmology(H, H0, 0.3 * (70 / H0)**2)
+    z = np.array([0.0, 0.3, 0.8, 1.5])
+    D, f = _exact_growth(H, c.Omega_m, H0, z)
+    assert np.allclose(c.growth_factor(z), D, rtol=1e-3)
+    assert np.allclose(c.growth_rate(z), f, rtol=2e-3)
+
+
+# ================================================================
+# Distances and supernovae
+# ================================================================
+
+def _random_points(names, n, seed):
+    """Points drawn from the priors of several models."""
+    import importlib
+    rng = np.random.default_rng(seed)
+    for name in names:
+        M = importlib.import_module(f"theory_models.{name}")
+        lo, hi = np.array(list(M.PRIORS.values())).T
+        k = 0
+        while k < n:
+            p = dict(zip(M.PRIORS, lo + (hi - lo) * rng.random(len(lo))))
+            if np.all(np.isfinite(M.H_model(np.array([0.0, 1.0, 50.0]), p))):
+                k += 1
+                yield name, M, p
+
+
+def test_distances_match_quadrature():
+    z = np.array([0.0101, 0.05, 0.3, 1.0, 2.33, 3.99, 4.01, 20.0, 1090.0])
+    for name, M, p in _random_points(("LCDM_neutrinos", "w0waCDM",
+                                      "scalar_field_run"), 4, 1):
+        c = _cosmo(M, p)
+        g = lambda x: c.c * np.exp(x) / float(M.H_model(np.expm1(x), p))
+        for zi, D in zip(z, c.DM(z)):
+            x = np.log1p(zi)
+            cuts = [v for v in (0.3, 1.0, np.log(5.0), 3.0, np.log(101.0)) if v < x]
+            edges = [0.0, *cuts, x]
+            ref = sum(quad(g, a, b, epsrel=1e-11, epsabs=0, limit=400)[0]
+                      for a, b in zip(edges[:-1], edges[1:]))
+            assert abs(D / ref - 1) < 2e-6, (name, zi, D / ref - 1, p)
+            assert abs(c.DM(zi) / D - 1) < 1e-12           # scalar = array
+        assert np.allclose(c.DH(z), c.c / M.H_model(z, p), rtol=2e-6)
+
+
+def test_compressed_supernovae_match_the_full_covariance():
+    """chi2 from ~60 distances against the full data vector, over the priors."""
+    from likelihoods.DES_Dovekie import DESDovekieLikelihood
+    from likelihoods.PP import PantheonPlusLikelihood
+    from likelihoods.PP_SHOES import PantheonPlusSHOESLikelihood
+    points = list(_random_points(("LCDM_neutrinos", "w0waCDM",
+                                  "scalar_field_run"), 15, 2))
+    for cls in (PantheonPlusLikelihood, PantheonPlusSHOESLikelihood,
+                DESDovekieLikelihood):
+        fast, full = cls(DATA), cls(DATA, compress=False)
+        for name, M, p in points:
+            c = _cosmo(M, p)
+            a, b = fast.loglkl(c, -19.4), full.loglkl(c, -19.4)
+            assert np.allclose(a, b, rtol=1e-6, atol=5e-3), (cls.__name__, name, a, b, p)
+
+
 # ================================================================
 # 5. DESI BAO DR1 / DR2
 # ================================================================
@@ -649,7 +715,7 @@ def _thawing_solution_exists(pot, p):
 
     r = Raw(pot, p)
     for alpha in r._target * np.geomspace(1.0, 60.0, 200):
-        phi, q = r._integrate(alpha)
+        phi, q = r._integrate(alpha)[:2]
         if min(phi) < 0.0:
             return False
         if q[-1]**2 / 6 + alpha * pot(phi[-1])[0] >= r._target:
@@ -704,6 +770,22 @@ def test_scf_unphysical_points_are_rejected():
     for data in (["BAO_DESI_DR2"], ["BBN"]):
         e = LikelihoodEngine(data, DATA)
         assert e.log_likelihood(list(p.values()), {k: 0 for k in p}, M.H_model) == -np.inf
+
+
+def test_scf_potential_defined_in_plain_python():
+    """A user potential without a compiled kernel gives the same solution."""
+    from SERTAO.scalar_field import (ExponentialPotential, Potential,
+                                     Quintessence)
+    class Mine(Potential):
+        def __call__(self, phi):
+            V = np.exp(-self.lam * phi)
+            return V, -self.lam * V
+    z = np.array([0.0, 0.5, 2.0, 50.0, 1000.0])
+    a = Quintessence(Mine(0.9, 0.0), PLANCK)
+    b = Quintessence(ExponentialPotential(0.9), PLANCK)
+    assert np.allclose(a.H(z), b.H(z), rtol=1e-12)
+    assert np.allclose(a.w_phi(z), b.w_phi(z), atol=1e-10)
+    assert np.allclose(a.phi(z), b.phi(z), atol=1e-10)
 
 
 def test_scf_growth_and_cosmology_wrapper():

@@ -1,6 +1,6 @@
+from functools import lru_cache
+
 import numpy as np
-from scipy.integrate import cumulative_trapezoid
-from scipy.interpolate import CubicSpline
 
 from SERTAO.neutrinos import NEFF_FID, OMEGA_GAMMA_H2, SUM_M_FID
 
@@ -8,6 +8,23 @@ from SERTAO.neutrinos import NEFF_FID, OMEGA_GAMMA_H2, SUM_M_FID
 _OMEGA_B_PLANCK = 0.04930
 
 _GAUSS_LEGENDRE = np.polynomial.legendre.leggauss(64)
+
+
+@lru_cache(maxsize=8)
+def _chebyshev(n, length):
+    """
+    Chebyshev collocation on [-length, 0]: nodes, derivative matrix and the
+    matrix that turns nodal values into Chebyshev coefficients.
+    """
+    k = np.arange(n)
+    x = -np.cos(np.pi * k / (n - 1))
+    c = (-1.0)**k
+    c[[0, -1]] *= 2.0
+    D  = np.outer(c, 1.0 / c) / (x[:, None] - x + np.eye(n))
+    D -= np.diag(D.sum(axis=1))
+    T  = np.cos(np.outer(np.pi - np.pi * k / (n - 1), k))
+    return 0.5 * length * (x - 1.0), 2.0 / length * D, np.linalg.inv(T)
+
 
 class GenericCosmology:
     """
@@ -19,9 +36,8 @@ class GenericCosmology:
     """
 
     c       = 299792.458   # km/s
-    Z_PIVOT = 4.0          # segment boundary
-    NZ_LOW  = 1_000        # points in [0, Z_PIVOT]
-    NZ_HIGH = 5_000        # points in [Z_PIVOT, z_max] for CMB
+    Z_GRID  = 4.0          # distances are tabulated up to this redshift
+    N_GRID  = 200          # Simpson panels, uniform in ln(1+z)
 
     # ======================================================
     # Initialisation
@@ -55,12 +71,12 @@ class GenericCosmology:
         self.omega_b = self.Omega_b * self.h**2
         self.omega_nu = omega_nu
 
-        # Internal caches — populated on first use
-        self._distance_cache = None
-        self._z_cache_max    = None
+        # Filled on first use
+        self._distance_grid = None
+        self._growth        = None
 
     # ======================================================
-    # Distance cache — two-segment grid
+    # Distance grid
     # ======================================================
 
     def _H_grid(self, z):
@@ -73,63 +89,56 @@ class GenericCosmology:
             pass
         return np.array([self.H(zi) for zi in z], dtype=float)
 
-    def _build_distance_cache(self, z_max):
+    def distance_grid(self):
         """
-        Build (or extend) the distance interpolation grid.
+        Comoving distance D and its derivative d = c (1+z) / H at the edges
+        x = ln(1+z) of the panels, by Simpson's rule. Returns (step, D, d).
 
-        Uses a two-segment strategy: dense for z < Z_PIVOT,
-        sparser for z in [Z_PIVOT, z_max] if needed.
-        The cache is reused across calls until z_max exceeds
-        the previously stored maximum.
+        Relative error < 2e-6 for the models in theory_models/. H is not
+        finite where the model is unphysical, and neither is the grid.
         """
-        if self._distance_cache is not None and z_max <= self._z_cache_max:
-            return
+        if self._distance_grid is None:
+            x = np.linspace(0.0, np.log1p(self.Z_GRID), 2 * self.N_GRID + 1)
+            H = self._H_grid(np.expm1(x))
+            d = np.where(np.isfinite(H), self.c * np.exp(x) / H, np.nan)
+            panel = (d[:-2:2] + 4.0 * d[1::2] + d[2::2]) * x[2] / 6.0
+            D = np.concatenate([[0.0], np.cumsum(panel)])
+            self._distance_grid = x[2], D, d[::2]
+        return self._distance_grid
 
-        z_max = max(z_max, 1e-3)   # guard against z_max = 0
-
-        # --------------------------------------------------
-        # Segment 1: [0, min(z_max, Z_PIVOT)]
-        # --------------------------------------------------
-        z1_max = min(z_max, self.Z_PIVOT)
-        z1     = np.linspace(0.0, z1_max, self.NZ_LOW)
-        H1     = self._H_grid(z1).copy()
-        H1[~np.isfinite(H1)] = np.inf
-        Dc1    = cumulative_trapezoid(self.c / H1, z1, initial=0.0)
-
-        if z_max <= self.Z_PIVOT:
-            z_grid  = z1
-            H_grid  = H1
-            Dc_grid = Dc1
-        else:
-            # --------------------------------------------------
-            # Segment 2: [Z_PIVOT, z_max]  — sparser, smooth
-            # --------------------------------------------------
-            z2  = np.linspace(self.Z_PIVOT, z_max, self.NZ_HIGH)
-            H2  = self._H_grid(z2).copy()
-            H2[~np.isfinite(H2)] = np.inf
-            dDc = cumulative_trapezoid(self.c / H2, z2, initial=0.0)
-
-            # Stitch: segment 2 starts exactly where segment 1 ended
-            z_grid  = np.concatenate([z1,            z2[1:]])
-            H_grid  = np.concatenate([H1,            H2[1:]])
-            Dc_grid = np.concatenate([Dc1, Dc1[-1] + dDc[1:]])
-
-        self._distance_cache = {
-            "z":  z_grid,
-            "Dc": Dc_grid,
-            "H":  H_grid,
-        }
-        self._z_cache_max = z_max
+    def _distance_above_grid(self, x):
+        """Gauss-Legendre in ln(1+z), from the end of the grid to x."""
+        t, w = _GAUSS_LEGENDRE
+        x0   = np.log1p(self.Z_GRID)
+        half = 0.5 * (x - x0)
+        u    = x0 + half[:, None] * (1.0 + t)
+        H    = self._H_grid(np.expm1(u.ravel())).reshape(u.shape)
+        return self.distance_grid()[1][-1] + half * ((self.c * np.exp(u) / H) @ w)
 
     # ======================================================
     # Cosmological distances
     # ======================================================
 
+    def _interpolate(self, x):
+        """
+        D and dD/dx at x = ln(1+z) inside the grid, by cubic Hermite
+        interpolation: the derivative at the nodes is known exactly.
+        """
+        step, D, d = self.distance_grid()
+        i = np.minimum((x / step).astype(int), self.N_GRID - 1)
+        t = x / step - i
+        dD, a, b = D[i + 1] - D[i], step * d[i], step * d[i + 1]
+        p, q = 3.0*dD - 2.0*a - b, a + b - 2.0*dD
+        return (D[i] + t * (a + t * (p + t * q)),
+                (a + t * (2.0*p + 3.0*t * q)) / step)
+
     def comoving_distance(self, z):
-        z     = np.atleast_1d(np.asarray(z, dtype=float))
-        z_max = 1.05 * float(np.max(z))
-        self._build_distance_cache(z_max)
-        Dc = np.interp(z, self._distance_cache["z"], self._distance_cache["Dc"])
+        """Line-of-sight comoving distance in Mpc."""
+        x   = np.log1p(np.atleast_1d(np.asarray(z, dtype=float)))
+        Dc  = self._interpolate(x)[0]
+        far = x > np.log1p(self.Z_GRID)
+        if np.any(far):
+            Dc[far] = self._distance_above_grid(x[far])
         return float(Dc[0]) if Dc.size == 1 else Dc
 
     def DL(self, z):
@@ -156,12 +165,12 @@ class GenericCosmology:
         return self.comoving_distance(z)
 
     def DH(self, z):
-        """Hubble distance  c / H(z).  Uses the cached H grid."""
-        z     = np.atleast_1d(np.asarray(z, dtype=float))
-        z_max = 1.05 * float(np.max(z))
-        self._build_distance_cache(z_max)
-        H_val = np.interp(z, self._distance_cache["z"], self._distance_cache["H"])
-        DH    = self.c / H_val
+        """Hubble distance  c / H(z)."""
+        z   = np.atleast_1d(np.asarray(z, dtype=float))
+        DH  = self._interpolate(np.log1p(z))[1] / (1.0 + z)
+        far = z > self.Z_GRID
+        if np.any(far):
+            DH[far] = self.c / self._H_grid(z[far])
         return float(DH[0]) if DH.size == 1 else DH
 
     def DV(self, z):
@@ -207,73 +216,69 @@ class GenericCosmology:
     # ======================================================
 
     _GROWTH_Z_INI = 100.0
-    _GROWTH_STEPS = 400
+    _GROWTH_NODES = 48
 
-    def _precompute_growth_grid(self):
+    def _solve_growth(self):
         """
         Solve the linear growth equation for a smooth (non-clustering)
-        background in GR, with E = H/H0:
+        background in GR, with E = H/H0 and N = ln a:
 
-            d/da [a^3 E dD/da] = 3/2 Omega_m D / (a^2 E)
+            d/dN [a^2 E dD/dN] = 3/2 Omega_m D / (a E)
 
         In this form dlnH/dlna does not appear, so no assumption is made on
         the dark energy equation of state or on the radiation content. Only
-        cdm + baryons source the growth. In N = ln a, with P = a^3 E dD/da:
+        cdm + baryons source the growth.
 
-            dD/dN = P / (a^2 E),    dP/dN = 3/2 Omega_m D / (a E),
-            f     = dlnD/dlna = P / (a^2 E D)
+        With D = a g and e = a^(3/2) E, all terms are of order one:
 
-        The system is linear, hence a fixed-step RK4 with H evaluated once on
-        the whole grid.
+            (d/dN + 3/2) [e (g + g')] = 3/2 Omega_m g / e,    f = 1 + g'/g
+
+        The equation is linear and is solved by Chebyshev collocation. The
+        number of nodes is doubled until the series has converged, which only
+        matters for sharp features in H(z).
         """
-        n = self._GROWTH_STEPS
-        N = np.linspace(-np.log1p(self._GROWTH_Z_INI), 0.0, 2 * n + 1)
-        a = np.exp(N)
-        E = self._H_grid(1.0 / a - 1.0) / self.H0
-        A = (1.0 / (a**2 * E)).tolist()               # dD/dN = A P
-        B = (1.5 * self.Omega_m / (a * E)).tolist()   # dP/dN = B D
-        h = N[2] - N[0]
+        length = np.log1p(self._GROWTH_Z_INI)
+        for n in self._GROWTH_NODES * np.array([1, 2, 4]):
+            N, D, to_series = _chebyshev(int(n), length)
+            a = np.exp(N)
+            e = a**1.5 * self._H_grid(np.expm1(-N)) / self.H0
+            if not np.all(np.isfinite(e)):
+                self._growth = np.full((2, 1), np.nan)
+                return
+            source = 1.5 * self.Omega_m / e        # modified gravity: * mu(a)
 
-        # Growing mode, f ~ Omega_m(a)^0.55
-        Om_ini = self.Omega_m / (a[0]**3 * E[0]**2)
-        D, P   = a[0], a[0] * Om_ini**0.55 * a[0]**2 * E[0]
+            I = np.eye(len(N))
+            A = (D + 1.5 * I) @ (e[:, None] * (D + I)) - np.diag(source)
+            b = np.zeros(len(N))
+            # Growing mode at the initial redshift, f ~ Omega_m(a)^0.55
+            A[0], b[0] = I[0], 1.0
+            A[1], b[1] = D[0], (self.Omega_m / e[0]**2)**0.55 - 1.0
 
-        Ds, Ps = [D], [P]
-        for i in range(0, 2 * n, 2):
-            A0, A1, A2 = A[i:i + 3]
-            B0, B1, B2 = B[i:i + 3]
-            d1, p1 = A0 * P,                  B0 * D
-            d2, p2 = A1 * (P + 0.5 * h * p1), B1 * (D + 0.5 * h * d1)
-            d3, p3 = A1 * (P + 0.5 * h * p2), B1 * (D + 0.5 * h * d2)
-            d4, p4 = A2 * (P + h * p3),       B2 * (D + h * d3)
-            D += h * (d1 + 2 * d2 + 2 * d3 + d4) / 6
-            P += h * (p1 + 2 * p2 + 2 * p3 + p4) / 6
-            Ds.append(D)
-            Ps.append(P)
+            g = np.linalg.solve(A, b)
+            series = np.array([to_series @ (g / g[-1]), to_series @ (1.0 + D @ g / g)])
+            tail   = np.abs(series[:, -4:]).max(axis=1)
+            if np.all(tail < 1e-7 * np.abs(series).max(axis=1)):
+                break
+        self._growth = series
 
-        D, P = np.array(Ds), np.array(Ps)
-        f    = P * np.array(A[::2]) / D
-        if not (np.all(np.isfinite(D)) and np.all(np.isfinite(f))):
-            self._D_interp = self._f_interp = lambda N: np.full(np.shape(N), np.nan)
-            return
-        self._D_interp = CubicSpline(N[::2], D / D[-1])
-        self._f_interp = CubicSpline(N[::2], f)
-
-    def _growth_N(self, z):
-        """ln a, clipped to the range covered by the growth solution."""
-        if not hasattr(self, "_D_interp"):
-            self._precompute_growth_grid()
-        return -np.log1p(np.clip(z, 0.0, self._GROWTH_Z_INI))
+    def _growth_at(self, i, z):
+        """Chebyshev series i (0: D/a, 1: f), z clipped to the solved range."""
+        if self._growth is None:
+            self._solve_growth()
+        z = np.clip(z, 0.0, self._GROWTH_Z_INI)
+        x = 1.0 - 2.0 * np.log1p(z) / np.log1p(self._GROWTH_Z_INI)
+        c = self._growth[i]
+        T = np.cos(np.multiply.outer(np.arccos(np.clip(x, -1.0, 1.0)), np.arange(len(c))))
+        return (T @ c)[()]
 
     def growth_factor(self, z):
         """Linear growth factor D(z), normalised to D(z=0) = 1."""
-        N = self._growth_N(z)
-        return self._D_interp(N)
+        a = 1.0 / (1.0 + np.clip(z, 0.0, self._GROWTH_Z_INI))
+        return a * self._growth_at(0, z)
 
     def growth_rate(self, z):
         """Linear growth rate f(z) = d ln D / d ln a."""
-        N = self._growth_N(z)
-        return self._f_interp(N)
+        return self._growth_at(1, z)
 
     def sigma8(self, z):
         """sigma8(z) = sigma8_0 * D(z)."""

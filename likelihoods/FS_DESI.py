@@ -135,10 +135,8 @@ class FSDESILikelihood:
             light, light0 = light_species(z, {"H0": H0})
             return H0 * np.sqrt(Om*(1+z)**3 + light + 1.0 - Om - light0)
 
-        cosmo = GenericCosmology(H, H0=H0, Omega_m=Om, Omega_b=self._OB_FID,
-                                 sigma8_0=self._S8_FID)
-        cosmo._build_distance_cache(4.0)                 # same grid as the engine
-        return cosmo
+        return GenericCosmology(H, H0=H0, Omega_m=Om, Omega_b=self._OB_FID,
+                                sigma8_0=self._S8_FID)
 
     def _build_fiducial(self):
         """

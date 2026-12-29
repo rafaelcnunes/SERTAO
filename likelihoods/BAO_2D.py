@@ -63,8 +63,8 @@ class BAOAngular:
         # ---------------------------------------------
         # Angular diameter distances
         # ---------------------------------------------
-        DA_eff = np.array([cosmo.DA(z) for z in self.z_eff])
-        DA_ON  = np.array([cosmo.DA(z) for z in self.z_ON])
+        DA_eff = cosmo.DA(self.z_eff)
+        DA_ON  = cosmo.DA(self.z_ON)
 
         # ---------------------------------------------
         # Theoretical angular BAO scale

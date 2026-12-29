@@ -85,20 +85,9 @@ class Union3Likelihood:
     
     def calculate_mu_theory(self, cosmo, Mcal):
 
-        mu_theo = np.zeros(self.n_sne)
         const = 43.15861
-        
-        for i in range(self.n_sne):
-            z_cmb = self.zcmb[i]
-            z_hel = self.zhel[i]
-
-            r = cosmo.comoving_distance(z_cmb)
-
-            dL = (1.0 + z_hel) * r
-
-            mu_theo[i] = Mcal + const + 5.0 * np.log10(dL)
-        
-        return mu_theo
+        dL = (1.0 + self.zhel) * cosmo.comoving_distance(self.zcmb)
+        return Mcal + const + 5.0 * np.log10(dL)
     
     def loglkl(self, cosmo, Mcal):
         """
