@@ -1,0 +1,23 @@
+# Quintessence with V ∝ phi^n.
+# Format of this file: see configs/LCDM.yaml.
+
+name: Quintessence_PowerLaw
+model: scalar_field_run
+datasets: [BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.06]
+
+  # potential: initial slope |V'/V| and exponent n > 1
+  lambda_phi: [0.01, 2.0]
+  n_pot:      [1.1, 6.0]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

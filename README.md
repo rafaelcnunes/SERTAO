@@ -5,7 +5,7 @@
   <img src="docs/logo.png" width="380">
 </p>
 
-SERTAO is a Python framework for Bayesian estimation of cosmological parameters from observational data. It uses nested sampling and is designed to be simple: the user defines a cosmological model and SERTAO handles everything else: likelihood evaluation, sampling, checkpointing, and output.
+SERTAO is a Python framework for Bayesian estimation of cosmological parameters from observational data. It uses nested sampling and is designed to be simple: the user describes the analysis in a YAML file and SERTAO handles everything else: likelihood evaluation, sampling, checkpointing, and output.
 
 ---
 
@@ -16,10 +16,10 @@ SERTAO is a Python framework for Bayesian estimation of cosmological parameters 
 pip install -e .
 
 # Run a standard ΛCDM analysis
-python run.py --model LCDM
+python run.py configs/LCDM.yaml
 
 # Run with MPI (4 independent chains)
-mpirun -np 4 python run.py --model LCDM
+mpirun -np 4 python run.py configs/LCDM.yaml
 
 # Verify that all likelihoods are working
 python test_likelihoods.py
@@ -30,61 +30,99 @@ python test_likelihoods.py
 ## Requirements
 
 - Python ≥ 3.9
-- numpy, scipy, matplotlib, pandas, dynesty, mpi4py
+- numpy, scipy, matplotlib, pandas, h5py, dynesty, getdist, pyyaml, mpi4py
 
 ```bash
-pip install numpy scipy matplotlib pandas dynesty mpi4py
+pip install numpy scipy matplotlib pandas h5py dynesty getdist pyyaml mpi4py
 ```
+
+---
+
+## Configuration File
+
+One YAML file describes one analysis:
+
+```yaml
+name: LCDM_pantheon_plus           # root of the output files
+model: LCDM                        # module in theory_models/
+datasets: [Pantheon+, BAO_DESI_DR2, BBN]
+
+params:                            # EVERY parameter of the analysis
+  H0:         [40, 90]             # [min, max]: sampled, uniform prior
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+  sum_m:      0.06                 # number: fixed
+  Neff:       3.044
+  M_B:        [-21, -18]           # needed by Pantheon+
+
+sampler: {nlive: 300, dlogz: 0.1}  # optional (default values shown)
+output: chains/                    # optional
+```
+
+Nothing is assumed silently. A missing or unused parameter, a misspelled entry or datasets that count the same data twice stop the run with a message that says what to change.
+
+Every analysis needs `H0`, `Omega_cdm`, `Omega_b`, `sum_m` (eV) and `Neff`, plus the parameters of the model and of the datasets:
+
+| Dataset | Extra parameter | Example in `configs/examples/` |
+|---|---|---|
+| `BAO_DESI_DR2`, `BAO_DESI_DR1`, `BBN` | — | `bao_desi.yaml` |
+| `BAO_2D` | — | `bao_2d.yaml` |
+| `CC` | — | `cc.yaml` |
+| `CMB θ*` | — | `cmb.yaml` |
+| `f` | — | `growth_rate.yaml` |
+| `RSD` | `sigma8` | `rsd.yaml` |
+| `FS_DESI` | `sigma8` | `fs_desi.yaml` |
+| `Pantheon+` | `M_B` | `pantheon_plus.yaml` |
+| `Pantheon+SHOES` | `M_B` | `pantheon_plus_shoes.yaml` |
+| `Union3` | `Mcal` | `union3.yaml` |
+| `DES_Dovekie` | — | `des_dovekie.yaml` |
+
+The complete configuration, with the code version, is saved with the chains as `<name>.config.yaml` and can be run again.
 
 ---
 
 ## Available Models
 
-Ready-to-use models are in `theory_models/`. To run any of them:
+| Model | Parameters | Configuration |
+|---|---|---|
+| `LCDM` | — | `configs/LCDM.yaml` |
+| `LCDM_neutrinos` | `sum_m` free; `Neff` optional | `configs/LCDM_neutrinos.yaml` |
+| `wCDM` | `w0` | `configs/wCDM.yaml` |
+| `w0waCDM` | `w0`, `wa` (CPL) | `configs/w0waCDM.yaml` |
+| `scalar_field_run` | `lambda_phi`, `n_pot` (quintessence, V ∝ φⁿ) | `configs/scalar_field_run.yaml` |
 
-```bash
-python run.py --model LCDM               # flat ΛCDM
-python run.py --model LCDM_neutrinos     # ΛCDM + massive neutrinos + optional Neff
-python run.py --model wCDM               # constant dark energy equation of state
-python run.py --model w0waCDM            # CPL parametrisation (w0, wa)
-python run.py --model scalar_field_run   # quintessence, V ∝ φⁿ
-```
+`python run.py --model LCDM` is a shortcut for `python run.py configs/LCDM.yaml`.
 
 ### Adding a new model
 
-Create `theory_models/my_model.py` with three elements:
+The model file has only the physics. Create `theory_models/my_model.py`:
 
 ```python
 import numpy as np
 from SERTAO.neutrinos import light_species
 
-DATASETS      = ['Pantheon+', 'BAO_DESI_DR2', 'BBN']
-ANALYSIS_NAME = "my_model"
-
+# Parameters of the model, with default priors
 PRIORS = {
     'H0':        (40.0, 90.0),
     'Omega_cdm': (0.10, 0.50),
-    'Omega_b':   (0.02, 0.06),
-    'M_B':       (-21.0, -18.0),   # nuisance for Pantheon+
+    'Omega_b':   (0.02, 0.08),
+    'w0':        (-3.0, 1.0),
 }
 
 def H_model(z, p):
-    H0      = p['H0']
     Omega_m = p['Omega_cdm'] + p['Omega_b']
     light, light0 = light_species(z, p)      # photons + neutrinos
-    Omega_L = 1.0 - Omega_m - light0
-    H2 = Omega_m * (1+z)**3 + light + Omega_L
-    return H0 * np.sqrt(np.where(H2 > 0.0, H2, np.nan))
+    Omega_DE = 1.0 - Omega_m - light0
+    H2 = Omega_m * (1+z)**3 + light + Omega_DE * (1+z)**(3 * (1 + p['w0']))
+    return p['H0'] * np.sqrt(np.where(H2 > 0.0, H2, np.nan))
 ```
 
-`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos (default: one species with 0.06 eV, N_eff = 3.044) and must be included whenever `CMB θ*` is used. To change the fixed values, define `FIXED_PARAMS = {'sum_m': ..., 'Neff': ...}` in the model.
+`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos (one massive species) and must be included whenever `CMB θ*` is used. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
 
-Optional: `NLIVE`, and `pre_check(p)`, which rejects a point before the likelihood when it returns `False`. `H_model` may also return `nan` where the model has no solution.
-
-Then run:
+Then create `configs/my_model.yaml` with all its parameters and run it:
 
 ```bash
-python run.py --model my_model
+python run.py configs/my_model.yaml
 ```
 
 ### Scalar field
@@ -131,8 +169,12 @@ SERTAO/
 ├── test_likelihoods.py       # Likelihood test suite
 ├── test_physics.py           # Validation against CLASS, exact solutions and published results
 ├── test_resume.py            # Checkpoint / resume tests
+├── test_config.py            # YAML configuration tests
 │
-├── theory_models/            # Cosmological models 
+├── configs/                  # One YAML per model
+│   └── examples/             # One YAML per dataset
+│
+├── theory_models/            # Cosmological models: H(z) and default priors
 │   ├── LCDM.py
 │   ├── LCDM_neutrinos.py
 │   ├── wCDM.py
@@ -140,6 +182,7 @@ SERTAO/
 │   └── scalar_field_run.py
 │
 ├── SERTAO/                   # Core library 
+│   ├── config.py
 │   ├── engine.py
 │   ├── cosmology.py
 │   ├── neutrinos.py
@@ -163,6 +206,7 @@ chains/LCDM_1.txt          # weight | -logL | parameters
 chains/LCDM.paramnames     # parameter names and LaTeX labels
 chains/LCDM.ranges         # prior ranges
 chains/LCDM_logZ.txt       # Bayesian evidence  log Z ± σ_Z
+chains/LCDM.config.yaml    # configuration and code version used
 ```
 
 ---
@@ -170,14 +214,14 @@ chains/LCDM_logZ.txt       # Bayesian evidence  log Z ± σ_Z
 ## Running Options
 
 ```bash
-python run.py --model LCDM                        # standard run
-python run.py --model LCDM --nlive 500            # more live points (higher accuracy)
-python run.py --model LCDM --output my_results/   # custom output directory
-python run.py --model LCDM --no-resume            # start fresh (ignore checkpoint)
-mpirun -np 4 python run.py --model LCDM           # 4 parallel chains (recommended)
+python run.py configs/LCDM.yaml                        # standard run
+python run.py configs/LCDM.yaml --nlive 500            # more live points (higher accuracy)
+python run.py configs/LCDM.yaml --output my_results/   # custom output directory
+python run.py configs/LCDM.yaml --no-resume            # start fresh (ignore checkpoint)
+mpirun -np 4 python run.py configs/LCDM.yaml           # 4 parallel chains (recommended)
 ```
 
-Runs are automatically resumed from the last checkpoint if interrupted. A checkpoint is only used by the analysis that created it: if the priors, datasets, `nlive`, model, data or code changed, the run stops and says what is different, without touching any file. Use `--no-resume` to start over, or a new `ANALYSIS_NAME` or `--output` to keep both.
+Runs are automatically resumed from the last checkpoint if interrupted. A checkpoint is only used by the analysis that created it: if the priors, datasets, `nlive`, model, data or code changed, the run stops and says what is different, without touching any file. Use `--no-resume` to start over, or a new `name` or `--output` to keep both.
 
 The terminal displays a live table updated every 30 seconds:
 
@@ -199,6 +243,7 @@ python test_likelihoods.py       # clean output
 python test_likelihoods.py -v    # verbose (shows values)
 python test_physics.py           # physics validation (CLASS tests skipped if classy is missing)
 python test_resume.py            # checkpoints
+python test_config.py            # YAML configuration
 ```
 
 Expected output:

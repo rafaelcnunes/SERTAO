@@ -1,0 +1,21 @@
+# Redshift-space distortions, f sigma8(z). Needs sigma8.
+
+name: LCDM_rsd
+model: LCDM
+datasets: [RSD, BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+  # amplitude of matter fluctuations today
+  sigma8:     [0.5, 1.0]
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

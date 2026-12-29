@@ -1,0 +1,19 @@
+# DESI BAO. No extra parameter. BBN calibrates r_d and so gives H0.
+# BAO_DESI_DR2 already contains BAO_DESI_DR1: use only one of them.
+
+name: LCDM_bao_desi
+model: LCDM
+datasets: [BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

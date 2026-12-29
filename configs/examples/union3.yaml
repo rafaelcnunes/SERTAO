@@ -1,0 +1,21 @@
+# Supernovae, Union3. Needs Mcal.
+
+name: LCDM_union3
+model: LCDM
+datasets: [Union3, BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+  # supernova calibration (Union3)
+  Mcal:       [-20, -17]
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

@@ -1,0 +1,26 @@
+# Dark energy with w(a) = w0 + wa (1 - a)  (CPL).
+# Format of this file: see configs/LCDM.yaml.
+
+name: w0waCDM
+model: w0waCDM
+datasets: [Pantheon+, BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.06]
+
+  # dark energy
+  w0:         [-3, 1]
+  wa:         [-3, 2]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+  # absolute magnitude of the supernovae
+  M_B:        [-21, -18]
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

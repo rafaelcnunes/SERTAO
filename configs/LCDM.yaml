@@ -1,0 +1,27 @@
+# Flat LCDM.
+#
+# params lists EVERY parameter of the analysis:
+#     name: [min, max]   sampled, uniform prior
+#     name: value        fixed
+# Some datasets need one more parameter:
+#     Pantheon+, Pantheon+SHOES   M_B:    [-21, -18]
+#     Union3                      Mcal:   [-20, -17]
+#     RSD, FS_DESI                sigma8: [0.5, 1.0]
+# One example per dataset in configs/examples/.
+
+name: LCDM
+model: LCDM
+datasets: [DES_Dovekie, BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

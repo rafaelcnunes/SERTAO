@@ -1,0 +1,18 @@
+# Cosmic chronometers, H(z). No extra parameter.
+
+name: LCDM_cc
+model: LCDM
+datasets: [CC, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

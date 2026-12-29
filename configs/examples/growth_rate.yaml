@@ -1,0 +1,18 @@
+# Growth rate f(z). No extra parameter: f does not depend on sigma8.
+
+name: LCDM_growth_rate
+model: LCDM
+datasets: [f, BAO_DESI_DR2, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

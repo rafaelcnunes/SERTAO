@@ -1,0 +1,22 @@
+# DESI DR1 full shape + reconstructed BAO (ShapeFit). Needs sigma8.
+# It already contains the DESI BAO: do not add BAO_DESI_DR1 or BAO_DESI_DR2.
+
+name: LCDM_fs_desi
+model: LCDM
+datasets: [FS_DESI, BBN]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+  # amplitude of matter fluctuations today
+  sigma8:     [0.5, 1.0]
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

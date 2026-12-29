@@ -23,19 +23,7 @@ import numpy as np
 from SERTAO.scalar_field import PowerLawPotential, Quintessence
 
 # ================================================================
-# Datasets
-# ================================================================
-
-DATASETS = ['BAO_DESI_DR2', 'BBN']
-
-# Other combinations:
-# DATASETS = ['Pantheon+', 'BAO_DESI_DR2', 'BBN', 'CMB θ*']
-# DATASETS = ['CC', 'BAO_DESI_DR2', 'BBN']
-
-ANALYSIS_NAME = "Quintessence_PowerLaw"
-
-# ================================================================
-# Priors
+# Parameters of the model, with default priors
 # ================================================================
 
 PRIORS = {
@@ -45,18 +33,6 @@ PRIORS = {
     'lambda_phi': (0.01, 2.0),   # initial slope λ
     'n_pot':      (1.1,  6.0),   # potential exponent n > 1
 }
-
-use_pp = any(d in DATASETS for d in ('Pantheon+', 'Pantheon+SHOES'))
-use_u3 = 'Union3' in DATASETS
-
-if use_pp and use_u3:
-    raise ValueError("Pantheon+ and Union3 cannot be used simultaneously.")
-if use_pp:
-    PRIORS['M_B']  = (-21.0, -18.0)
-if use_u3:
-    PRIORS['Mcal'] = (-20.0, -17.0)
-if any(d in DATASETS for d in ('RSD', 'f', 'FS_DESI')):
-    PRIORS['sigma8'] = (0.5, 1.0)
 
 # ================================================================
 # H(z) model

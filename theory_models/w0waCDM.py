@@ -12,23 +12,7 @@ import numpy as np
 from SERTAO.neutrinos import light_species
 
 # ================================================================
-# Datasets
-# ================================================================
-
-DATASETS = ['Pantheon+', 'BAO_DESI_DR2', 'BBN']
-
-# Other common combinations:
-# DATASETS = ['Pantheon+', 'BAO_DESI_DR2', 'BBN', 'CMB θ*']
-# DATASETS = ['Pantheon+SHOES', 'BAO_DESI_DR2', 'BBN']
-# DATASETS = ['Union3',    'BAO_DESI_DR2', 'BBN']
-# DATASETS = ['DES_Dovekie', 'BAO_DESI_DR2', 'BBN']  # DES-Dovekie (M marginalized)
-# DATASETS = ['CC',        'BAO_DESI_DR2', 'BBN', 'CMB θ*']
-# DATASETS = ['RSD',       'BAO_DESI_DR2', 'BBN']
-
-ANALYSIS_NAME = "w0waCDM"
-
-# ================================================================
-# Priors
+# Parameters of the model, with default priors
 # ================================================================
 
 PRIORS = {
@@ -38,18 +22,6 @@ PRIORS = {
     'w0':        (-3.0,  1.0),   
     'wa':        (-3.0,  2.0),   
 }
-
-use_pp = any(d in DATASETS for d in ('Pantheon+', 'Pantheon+SHOES'))
-use_u3 = 'Union3' in DATASETS
-
-if sum([use_pp, use_u3, 'DES_Dovekie' in DATASETS]) > 1:
-    raise ValueError("Pantheon+/SHOES, Union3 and DES_Dovekie cannot be used simultaneously.")
-if use_pp:
-    PRIORS['M_B']    = (-21.0, -18.0)
-if use_u3:
-    PRIORS['Mcal']   = (-20.0, -17.0)
-if any(d in DATASETS for d in ('RSD', 'f', 'FS_DESI')):
-    PRIORS['sigma8'] = (0.5, 1.0)
 
 # ================================================================
 # H(z) model — CPL parametrisation

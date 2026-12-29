@@ -1,11 +1,10 @@
 """
 theory_models/
 --------------
-Each module defines a cosmological model as a self-contained config:
-    DATASETS  — observational data to use
-    PRIORS    — parameter ranges
-    H_model   — H(z, p) callable
-    ANALYSIS_NAME — label for output files
+Each module defines the physics of one cosmological model:
+    H_model    H(z, p) in km/s/Mpc
+    PRIORS     its parameters {name: (min, max)}, with default priors
+    pre_check  optional, pre_check(p) -> bool; False rejects the point
 
-Import a model and pass it to run.py, or run directly.
+What to run (datasets, parameters, sampler) goes in a file of configs/.
 """

@@ -230,7 +230,7 @@ def test_distance_grid_handles_scalar_only_H():
 
 
 def test_engine_fixed_neutrino_parameters_reach_H_and_rd():
-    """FIXED_PARAMS must reach H_model and r_d through the engine."""
+    """Fixed parameters must reach H_model and r_d through the engine."""
     from SERTAO.engine import LikelihoodEngine
     from theory_models import LCDM
     pr = {k: (0, 1) for k in PLANCK}

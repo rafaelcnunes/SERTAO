@@ -30,6 +30,7 @@ setup(
         "numba",
         "corner",
         "h5py",
+        "pyyaml",
         "tqdm",
     ],
     classifiers=[

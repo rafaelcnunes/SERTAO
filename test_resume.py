@@ -135,14 +135,18 @@ def test_run_script_uses_the_model_pre_check():
     import types
     import run
     model = types.ModuleType("theory_models.fake_model")
-    model.DATASETS, model.PRIORS, model.H_model = ["BBN", "CC"], PRIORS, H_model
-    model.pre_check, model.ANALYSIS_NAME = _pre_check, "T"
+    model.PRIORS, model.H_model, model.pre_check = PRIORS, H_model, _pre_check
     sys.modules[model.__name__] = model
     argv = sys.argv
     with tempfile.TemporaryDirectory() as out:
+        config = os.path.join(out, "fake.yaml")
+        with open(config, "w") as f:
+            f.write("{name: T, model: fake_model, datasets: [BBN, CC], params: "
+                    "{H0: [60, 80], Omega_b: [0.03, 0.07], "
+                    "Omega_cdm: 0.26, sum_m: 0.06, Neff: 3.044}}")
         try:
-            sys.argv = ["run.py", "--model", "fake_model", "--nlive", "40",
-                        "--dlogz", "1", "--output", out]
+            sys.argv = ["run.py", config, "--nlive", "40", "--dlogz", "1",
+                        "--output", out]
             with contextlib.redirect_stdout(io.StringIO()):
                 run.main()
         finally:
@@ -193,7 +197,7 @@ if __name__ == "__main__":
     for name, fn in tests:
         try:
             fn(); print(f"  PASS  {name}")
-        except Exception as e:
+        except (Exception, SystemExit) as e:
             fails += 1; print(f"  FAIL  {name}  -> {type(e).__name__}: {e}")
     print(f"\n  {len(tests)} tests, {fails} failed")
     sys.exit(bool(fails))

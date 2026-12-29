@@ -1,0 +1,20 @@
+# Compressed Planck CMB: R, l_a and omega_b h^2. No extra parameter.
+# It already contains the omega_b h^2 of Planck, so BBN is not used.
+# Keep sum_m = 0.06 fixed: the compression assumes it.
+
+name: LCDM_cmb
+model: LCDM
+datasets: [CMB θ*, BAO_DESI_DR2]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

@@ -353,6 +353,7 @@ def run_mcmc(
     pre_check=None,
     debug: bool = False,
     print_interval: float = 30.0,
+    run_config=None,
 ):
     """
     Run a nested-sampling analysis and save GetDist chains.
@@ -373,6 +374,7 @@ def run_mcmc(
     pre_check      : callable  pre_check(p) -> bool, False rejects the point
     debug          : bool  print rejection reasons
     print_interval : float  seconds between live-monitor rows (default 30)
+    run_config     : str   text saved as <analysis_name>.config.yaml
 
     Returns
     -------
@@ -433,7 +435,7 @@ def run_mcmc(
             "match this analysis:\n    "
             + "\n    ".join(dict.fromkeys(diffs))
             + "\n  Use --no-resume to discard it and start over, or change "
-              "ANALYSIS_NAME or --output to keep both."
+              "the name or the output folder to keep both."
         )
 
     if resuming:
@@ -442,6 +444,11 @@ def run_mcmc(
     else:
         sampler = _new_sampler(likelihood, prior_transform, nlive)
     finished = resuming and sampler.added_live
+
+    if rank == 0 and run_config and not finished:
+        with open(os.path.join(output_dir, f"{analysis_name}.config.yaml"), "w",
+                  encoding="utf-8") as f:
+            f.write(run_config)
 
     # ── Header ────────────────────────────────────────────────────
     if rank == 0:

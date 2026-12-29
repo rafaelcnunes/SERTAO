@@ -1,142 +1,112 @@
 """
 Entry point for SERTAO cosmological analyses.
 
-Loads a model from theory_models/, runs the nested sampling
-analysis, and saves chains to the output directory.
-
 Usage
 -----
-    python run.py --model LCDM
-    python run.py --model LCDM_neutrinos
-    python run.py --model LCDM --nlive 500 --output results/
-    mpirun -np 4 python run.py --model LCDM_neutrinos
+    python run.py configs/LCDM.yaml
+    python run.py configs/examples/pantheon_plus.yaml --nlive 500
+    mpirun -np 4 python run.py configs/LCDM.yaml
+    python run.py --model LCDM          # same as configs/LCDM.yaml
+
+The YAML file defines the analysis: model, datasets, parameters and sampler.
+See SERTAO/config.py for the format and configs/examples/ for one example per
+dataset. The configuration used is saved with the chains.
 
 Arguments
 ---------
---model     Name of the module inside theory_models/ (without .py)
-            Available: LCDM, LCDM_neutrinos
---nlive     Number of live points (default: from model or 300)
---dlogz     Stopping criterion on Δ log Z (default: 0.1)
---output    Output directory for chains (default: chains/)
---no-resume Start fresh even if a checkpoint exists. A checkpoint created by a
-            different configuration is refused unless this is given.
---debug     Print which dataset rejected a point
+--nlive, --dlogz, --output   Replace the values of the file
+--no-resume   Start fresh even if a checkpoint exists. A checkpoint created by
+              a different configuration is refused unless this is given.
+--debug       Print which dataset rejected a point
 
 Adding a new model
 ------------------
-1. Create  theory_models/my_model.py  with:
-       DATASETS, PRIORS, H_model, ANALYSIS_NAME
-   Optional: NLIVE, FIXED_PARAMS, pre_check(p) -> bool (False rejects p)
-2. Run:
-       python run.py --model my_model
+1. Create  theory_models/my_model.py  with  H_model  and  PRIORS
+2. Create  configs/my_model.yaml
+3. Run     python run.py configs/my_model.yaml
 """
 
 import argparse
-import importlib
-import sys
 import os
+import sys
 
 # ── Make sure SERTAO package and theory_models are importable ────
-# run.py lives next to the SERTAO/ package and theory_models/ folder.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 
 
-def load_model(name: str):
-    """
-    Import theory_models/<name>.py and return the module.
-    Raises a clear error if the model is not found.
-    """
+def config_path(config, model):
+    """The given file, or configs/<model>.yaml."""
+    return config or os.path.join(_HERE, "configs", f"{model}.yaml")
+
+
+def _mpi_rank():
     try:
-        mod = importlib.import_module(f"theory_models.{name}")
-    except ModuleNotFoundError:
-        available = [
-            f.stem for f in
-            __import__("pathlib").Path(_HERE, "theory_models").glob("*.py")
-            if not f.name.startswith("_")
-        ]
-        print(f"\n  [SERTAO] Model '{name}' not found in theory_models/")
-        print(f"  Available models: {', '.join(sorted(available))}")
-        sys.exit(1)
-
-    # Validate required attributes
-    required = ["DATASETS", "PRIORS", "H_model"]
-    missing  = [a for a in required if not hasattr(mod, a)]
-    if missing:
-        print(f"\n  [SERTAO] Model '{name}' is missing: {missing}")
-        sys.exit(1)
-
-    return mod
+        from mpi4py import MPI
+        return MPI.COMM_WORLD.Get_rank()
+    except ImportError:
+        return 0
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="SERTAO — cosmological parameter estimation",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument(
-        "--model", required=True,
-        help="Model name (module in theory_models/, without .py)",
-    )
-    parser.add_argument(
-        "--nlive", type=int, default=None,
-        help="Number of live points (default: 300)",
-    )
-    parser.add_argument(
-        "--dlogz", type=float, default=0.1,
-        help="Stopping Δ log Z (default: 0.1)",
-    )
-    parser.add_argument(
-        "--output", default="chains",
-        help="Output directory for chains (default: chains/)",
-    )
-    parser.add_argument(
-        "--no-resume", action="store_true",
-        help="Start fresh, ignoring any existing checkpoint",
-    )
-    parser.add_argument(
-        "--debug", action="store_true",
-        help="Print which dataset rejected each point",
-    )
-
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("config", nargs="?", help="YAML file, e.g. configs/LCDM.yaml")
+    what.add_argument("--model", help="Shortcut for configs/<MODEL>.yaml")
+    parser.add_argument("--nlive", type=int, help="Number of live points")
+    parser.add_argument("--dlogz", type=float, help="Stopping Δ log Z")
+    parser.add_argument("--output", help="Output directory for chains")
+    parser.add_argument("--no-resume", action="store_true",
+                        help="Start fresh, ignoring any existing checkpoint")
+    parser.add_argument("--debug", action="store_true",
+                        help="Print which dataset rejected each point")
     args = parser.parse_args()
 
-    # ── Load model ───────────────────────────────────────────────
-    model = load_model(args.model)
-
-    datasets      = model.DATASETS
-    priors        = model.PRIORS
-    H_model       = model.H_model
-    analysis_name = getattr(model, "ANALYSIS_NAME", args.model)
-    nlive         = args.nlive or getattr(model, "NLIVE", 300)
-
-    # ── Engine and MCMC ──────────────────────────────────────────
+    from SERTAO.config import ConfigError, load_config, load_model
     from SERTAO.engine import LikelihoodEngine
     from SERTAO.MCMC   import CheckpointMismatch, run_mcmc
 
+    rank = _mpi_rank()
+
+    def stop(message):
+        """Exit with the message, printed once under MPI."""
+        sys.exit(f"\n  [SERTAO] {message}" if rank == 0 else 1)
+
+    try:
+        cfg = load_config(config_path(args.config, args.model),
+                          nlive=args.nlive, dlogz=args.dlogz, output=args.output)
+    except ConfigError as exc:
+        stop(exc)
+    if rank == 0:
+        for note in cfg.notes:
+            print(f"\n  [SERTAO] WARNING: {note}\n")
+
+    model  = load_model(cfg.model)
     engine = LikelihoodEngine(
-        datasets=datasets,
+        datasets=cfg.datasets,
         data_dir=os.path.join(_HERE, "data"),
-        use_cache=True,
-        fixed_params=getattr(model, "FIXED_PARAMS", None),
+        fixed_params=cfg.fixed,
     )
 
     try:
         run_mcmc(
             engine        = engine,
-            H_model       = H_model,
-            priors        = priors,
-            analysis_name = analysis_name,
-            datasets      = datasets,
-            nlive         = nlive,
-            dlogz         = args.dlogz,
-            output_dir    = args.output,
+            H_model       = model.H_model,
+            priors        = cfg.priors,
+            analysis_name = cfg.name,
+            datasets      = cfg.datasets,
+            nlive         = cfg.nlive,
+            dlogz         = cfg.dlogz,
+            output_dir    = cfg.output,
             resume        = not args.no_resume,
             pre_check     = getattr(model, "pre_check", None),
             debug         = args.debug,
+            run_config    = cfg.to_yaml(),
         )
     except CheckpointMismatch as exc:
-        sys.exit(f"\n  [SERTAO] Not resuming: {exc}")
+        stop(f"Not resuming: {exc}")
 
 
 if __name__ == "__main__":

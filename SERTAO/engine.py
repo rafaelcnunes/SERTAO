@@ -1,4 +1,5 @@
 import os
+import warnings
 import numpy as np
 from collections import OrderedDict
 
@@ -138,46 +139,15 @@ class LikelihoodEngine:
         self.data_dir  = data_dir
         self.use_cache = use_cache
 
-        # ── DESI BAO release ──────────────────────────────────
-        if "BAO_DESI" in self.datasets:
-            raise ValueError("'BAO_DESI' is ambiguous: use 'BAO_DESI_DR2' "
-                             "(current) or 'BAO_DESI_DR1'.")
+        self.check_datasets(self.datasets)
         bao = [d for d in self.datasets if d.startswith("BAO_DESI_DR")]
-        if len(set(bao)) > 1:
-            raise ValueError("BAO_DESI_DR1 and BAO_DESI_DR2 cannot be used "
-                             "simultaneously: DR2 contains the DR1 data.")
-        if bao and "FS_DESI" in self.datasets:
-            raise ValueError(f"FS_DESI and {bao[0]} cannot be used "
-                             "simultaneously: the FS_DESI data vector already "
-                             "includes the DESI DR1 reconstructed BAO. "
-                             "Use one of them.")
-
-        # ── Unknown dataset warning ───────────────────────────
-        unknown = set(self.datasets) - self._KNOWN_DATASETS
-        if unknown:
-            import warnings
-            warnings.warn(
-                f"Unrecognised dataset(s): {unknown}. "
-                "They will be silently ignored.",
-                UserWarning, stacklevel=2,
-            )
 
         # ── Fixed / default parameters ────────────────────────
-        self._fixed = dict(PLANCK_DEFAULTS)
-        if fixed_params:
-            self._fixed.update(fixed_params)
+        self._given = dict(fixed_params or {})
+        self._fixed = {**PLANCK_DEFAULTS, **self._given}
 
         # ── LRU cache ─────────────────────────────────────────
         self._cache = _BoundedLRUCache(maxsize=cache_maxsize)
-
-        # ── SNe Ia mutual exclusivity ─────────────────────────
-        use_pp  = any(d in datasets for d in ("Pantheon+", "Pantheon+SHOES"))
-        use_u3  = "Union3" in datasets
-        use_dov = "DES_Dovekie" in datasets
-        if sum([use_pp, use_u3, use_dov]) > 1:
-            raise ValueError(
-                "Pantheon+/SHOES, Union3 and DES_Dovekie cannot be used simultaneously."
-            )
 
         # ── Instantiate likelihoods ───────────────────────────
         self.bbn      = BBNLikelihood()                       if "BBN"           in datasets else None
@@ -187,13 +157,6 @@ class LikelihoodEngine:
         self.rsd      = RSDFastLikelihood(data_dir)           if "RSD"           in datasets else None
         self.f        = fFastLikelihood(data_dir)             if "f"             in datasets else None
         self.fs_desi  = FSDESILikelihood(data_dir)            if "FS_DESI"       in datasets else None
-        if "FS_DESI" in datasets and "sigma8" not in (fixed_params or {}):
-            import warnings as _w
-            _w.warn(
-                "FS_DESI active but sigma8 not in fixed_params. "
-                "Add sigma8 to PRIORS so it is sampled; otherwise "
-                "it defaults to the Planck value (sigma8=0.8101).",
-                UserWarning, stacklevel=2)
         self.pp       = PantheonPlusLikelihood(data_dir)      if "Pantheon+"     in datasets else None
         self.pps      = PantheonPlusSHOESLikelihood(data_dir) if "Pantheon+SHOES" in datasets else None
         self.u3       = Union3Likelihood(data_dir)            if "Union3"        in datasets else None
@@ -205,12 +168,46 @@ class LikelihoodEngine:
         self._idx_cdm     = None
         self._idx_b       = None
 
+    @classmethod
+    def check_datasets(cls, datasets):
+        """Raise ValueError for unknown datasets or for data counted twice."""
+        if "BAO_DESI" in datasets:
+            raise ValueError("'BAO_DESI' is ambiguous: use 'BAO_DESI_DR2' "
+                             "(current) or 'BAO_DESI_DR1'.")
+        unknown = sorted(set(datasets) - cls._KNOWN_DATASETS)
+        if unknown:
+            raise ValueError(f"Unknown dataset(s): {', '.join(unknown)}. "
+                             f"Available: {', '.join(sorted(cls._KNOWN_DATASETS))}")
+        repeated = sorted({d for d in datasets if list(datasets).count(d) > 1})
+        if repeated:
+            raise ValueError(f"Repeated dataset(s): {', '.join(repeated)}")
+
+        bao = [d for d in datasets if d.startswith("BAO_DESI_DR")]
+        if len(bao) > 1:
+            raise ValueError("BAO_DESI_DR1 and BAO_DESI_DR2 cannot be used "
+                             "simultaneously: DR2 contains the DR1 data.")
+        if bao and "FS_DESI" in datasets:
+            raise ValueError(f"FS_DESI and {bao[0]} cannot be used "
+                             "simultaneously: the FS_DESI data vector already "
+                             "includes the DESI DR1 reconstructed BAO. "
+                             "Use one of them.")
+        sne = [d for d in datasets if d in ("Pantheon+", "Pantheon+SHOES",
+                                            "Union3", "DES_Dovekie")]
+        if len(sne) > 1:
+            raise ValueError(f"{' and '.join(sne)} cannot be used "
+                             "simultaneously: the supernova samples overlap.")
+
     # ==========================================================
     # Internal helpers
     # ==========================================================
 
     def _init_indices(self, priors):
         names = list(priors.keys())
+        if (self.rsd or self.fs_desi) and not (
+                "sigma8" in names or "sigma8" in self._given):
+            warnings.warn("RSD and FS_DESI depend on sigma8, which was not "
+                          "given: using the Planck value "
+                          f"{self._fixed['sigma8']}.", UserWarning)
         self._param_names = names
         self._idx_cdm = names.index("Omega_cdm") if "Omega_cdm" in names else None
         self._idx_b   = names.index("Omega_b")   if "Omega_b"   in names else None
