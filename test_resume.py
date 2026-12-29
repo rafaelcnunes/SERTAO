@@ -169,8 +169,7 @@ def test_independent_runs_are_combined():
     res = [r["results"] for r in runs]
     logz, err = MCMC._combined_evidence(res)
     assert MCMC._combined_evidence(res[:1]) == (runs[0]["logZ"], runs[0]["logZerr"])
-    z = np.array([r["logZ"] for r in runs])
-    assert abs(logz - np.log(np.mean(np.exp(z - z.max()))) - z.max()) < 0.1
+    assert abs(logz - (-8.0238)) < 4 * err       # exact value, by quadrature
     assert abs(err / (runs[0]["logZerr"] / 2) - 1) < 0.2
 
 

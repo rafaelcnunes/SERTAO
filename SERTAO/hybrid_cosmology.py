@@ -24,8 +24,11 @@ sigma8:
     Defined for R = 8 h^-1 Mpc.
 """
 
+import warnings
+
 import numpy as np
 from classy import Class
+from scipy.interpolate import CubicSpline
 
 from SERTAO.cosmology import GenericCosmology
 from SERTAO.neutrinos import SUM_M_FID, light_species
@@ -60,7 +63,18 @@ class HybridCosmology(GenericCosmology):
 
     class_params : dict, optional
         Additional CLASS parameters.
+
+    CLASS does not know H_of_z: it solves the cosmology described by
+    class_params (LambdaCDM with massless neutrinos by default). For another
+    model, give the equivalent CLASS parameters, e.g. for constant w
+
+        {"Omega_Lambda": 0, "w0_fld": w, "wa_fld": 0}
+
+    A warning is issued if the two backgrounds differ.
     """
+
+    # Largest difference in H(z), for z <= 5, accepted without a warning
+    _H_TOLERANCE = 5e-3
 
     def __init__(
         self,
@@ -139,13 +153,24 @@ class HybridCosmology(GenericCosmology):
             self.close_class()
             raise
 
+        z = np.linspace(0.0, 5.0, 26)
+        H_class = self.c * np.array([self.class_cosmo.Hubble(zi) for zi in z])
+        diff = np.max(np.abs(H_class / self._H_grid(z) - 1.0))
+        if diff > self._H_TOLERANCE:
+            warnings.warn(
+                f"H(z) differs by up to {diff:.1%} between SERTAO and CLASS for "
+                "z <= 5: P(k), sigma(R) and the transfer functions are those of "
+                "another cosmology. Give class_params the parameters of the "
+                "model, e.g. Omega_Lambda=0, w0_fld, wa_fld.", stacklevel=3)
+
     # ========================================================
     # Matter power spectrum
     # ========================================================
 
     def Pk(self, k, z=0.0):
         """
-        Return the nonlinear matter power spectrum.
+        Return the matter power spectrum: nonlinear if class_params has
+        'non_linear' (e.g. 'halofit' or 'hmcode'), linear otherwise.
 
         Parameters
         ----------
@@ -231,15 +256,22 @@ class HybridCosmology(GenericCosmology):
 
     def T_k(self, k, z=0.0):
         """
-        Return the CLASS transfer functions.
+        Return the CLASS transfer functions at (k, z).
+
+        Requires 'mTk' in the CLASS 'output'.
 
         Parameters
         ----------
-        k : float
+        k : float or ndarray
             Wavenumber in 1/Mpc.
 
         z : float
             Redshift.
+
+        Returns
+        -------
+        dict
+            {name: value at k}, with the names used by CLASS (d_m, d_b, ...).
         """
 
         if self.class_cosmo is None:
@@ -247,10 +279,19 @@ class HybridCosmology(GenericCosmology):
                 "CLASS has not been initialized."
             )
 
-        return self.class_cosmo.get_transfer(
-            float(k),
-            z,
-        )
+        table = self.class_cosmo.get_transfer(z)
+        lnk   = np.log(table.pop("k (h/Mpc)") * self.h)
+        x     = np.log(np.asarray(k, dtype=float))
+        if np.any(x < lnk[0]) or np.any(x > lnk[-1]):
+            raise ValueError(
+                f"k outside the range computed by CLASS: "
+                f"{np.exp(lnk[0]):.2e} to {np.exp(lnk[-1]):.2e} 1/Mpc"
+            )
+
+        return {
+            name: CubicSpline(lnk, values)(x)[()]
+            for name, values in table.items()
+        }
 
     # ========================================================
     # sigma(R)
@@ -274,7 +315,7 @@ class HybridCosmology(GenericCosmology):
                 "CLASS has not been initialized."
             )
 
-        return self.class_cosmo.sigmaR(
+        return self.class_cosmo.sigma(
             R,
             z,
         )

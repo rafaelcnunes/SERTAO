@@ -297,6 +297,12 @@ def test_configuration_errors_are_reported_without_traceback():
                 raise AssertionError(argv)
 
 
+def test_rsd_with_growth_rate_gives_a_warning():
+    text = _replace("H0:", "sigma8: [0.5, 1]\n  H0:").replace("[CC, BBN]", "%s")
+    assert any("RSD and f" in n for n in _load(text % "[RSD, f, BBN]").notes)
+    assert not _load(text % "[RSD, BBN]").notes
+
+
 def test_full_supernova_covariance_can_be_requested():
     sne = _replace("[CC, BBN]", "[Pantheon+, BBN]").replace(
         "  H0:", "  M_B: [-21, -18]\n  H0:")

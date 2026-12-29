@@ -325,6 +325,50 @@ def test_hybrid_default_background_has_radiation():
     assert CMBThetaLikelihood().loglike(c)[1] < 6.0
 
 
+def _hybrid(H_of_z=None, **class_params):
+    try:
+        from SERTAO.hybrid_cosmology import HybridCosmology
+    except ImportError:
+        _class()                                   # skips the test
+    return HybridCosmology(H_of_z, **{k: PLANCK[k] for k in PLANCK}, sigma8=0.81,
+                           class_params={"P_k_max_1/Mpc": 5.0, "z_max_pk": 2.0,
+                                         "output": "mPk,mTk", **class_params})
+
+
+def test_hybrid_sigma_and_transfer_functions():
+    c = _hybrid()
+    R8 = 8.0 / c.h
+    assert abs(c.sigma_R(R8) / 0.81 - 1) < 1e-4 and abs(c.sigma8_CLASS / 0.81 - 1) < 1e-4
+    assert abs(c.sigma_R(R8, 1.0) / (0.81 * c.growth_factor(1.0)) - 1) < 5e-3
+    M8 = 4 / 3 * np.pi * R8**3 * 2.77536627e11 * c.Omega_m * c.h**2
+    assert abs(c.sigmaM(M8) / 0.81 - 1) < 1e-4
+
+    # k in 1/Mpc, z respected: delta_m^2 follows P(k, z)
+    T = [c.T_k(0.05, z)["d_m"] for z in (0.0, 1.0)]
+    P = [c.Pk_linear(0.05, z) for z in (0.0, 1.0)]
+    assert abs((T[1] / T[0])**2 / (P[1] / P[0]) - 1) < 1e-3
+    k = np.array([0.01, 0.1])
+    d = c.T_k(k)["d_m"]
+    primordial = (k[1] / k[0])**(c.class_cosmo.n_s() - 4)
+    assert abs((d[1] / d[0])**2 * primordial / np.divide(*c.Pk_linear(k)[::-1]) - 1) < 1e-2
+    c.close_class()
+
+
+def test_hybrid_warns_when_class_has_another_background():
+    from theory_models import wCDM
+    H = lambda z: wCDM.H_model(z, {**PLANCK, "w0": -0.8})
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _hybrid(H).close_class()
+    assert any("H(z)" in str(x.message) and "w0_fld" in str(x.message) for x in w), w
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _hybrid().close_class()
+        c = _hybrid(H, Omega_Lambda=0, w0_fld=-0.8, wa_fld=0)
+    assert abs(c.class_cosmo.Hubble(1.0) * 299792.458 / c.H(1.0) - 1) < 2e-3
+    c.close_class()
+
+
 # ================================================================
 # 4. Growth
 # ================================================================

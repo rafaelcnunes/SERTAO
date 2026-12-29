@@ -218,6 +218,10 @@ def _validate(raw, overrides):
         notes.append("BBN and CMB θ* both contain the Planck omega_b h^2: it is "
                      "counted twice and its error is underestimated. "
                      "Consider removing BBN.")
+    if "RSD" in datasets and "f" in datasets:
+        notes.append("RSD and f are compilations that seem to share measurements "
+                     "of the same surveys (e.g. the point at z = 1.40), which "
+                     "would be counted twice. Consider removing f.")
 
     compress = raw.get("compress_sne", True)
     if not isinstance(compress, bool):

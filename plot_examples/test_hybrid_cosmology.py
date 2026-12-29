@@ -76,6 +76,10 @@ def H_wCDM(z):
 class_params = {
     "n_s": 0.965,
     "Omega_k": 0.0,
+    # The same dark energy as in H_wCDM: CLASS does not use that function
+    "Omega_Lambda": 0.0,
+    "w0_fld": w,
+    "wa_fld": 0.0,
     "output": "mPk",
     "non_linear": "hmcode",
     "P_k_max_h/Mpc": 10.0,
