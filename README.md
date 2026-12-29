@@ -7,6 +7,8 @@
 
 SERTAO is a Python framework for Bayesian estimation of cosmological parameters from observational data. It uses nested sampling and is designed to be simple: the user describes the analysis in a YAML file and SERTAO handles everything else: likelihood evaluation, sampling, checkpointing, and output.
 
+**📘 [User manual (PDF)](docs/Guia_SERTAO.pdf)**
+
 ---
 
 ## Quick Start
@@ -290,7 +292,7 @@ CLASS does not know the function H(z) given to `HybridCosmology`: it solves the 
 
 Full documentation is available in the user manual:
 
-[📄 Download the SERTAO Manual (PDF)](docs/Guia_SERTAO.pdf) (source: `main.tex`)
+[📄 Download the SERTAO Manual (PDF)](docs/Guia_SERTAO.pdf)
 
 ---
 
