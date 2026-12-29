@@ -32,12 +32,13 @@ python test_likelihoods.py
 ## Requirements
 
 - Python ≥ 3.9
-- numpy, scipy, matplotlib, pandas, h5py, dynesty, getdist, pyyaml, mpi4py
+- numpy, scipy, matplotlib, pandas, h5py, dynesty ≥ 3.0, getdist, pyyaml
+- mpi4py, with an MPI library in the system (only used by `mpirun`)
 - numba (optional: makes the scalar field ~5 times faster)
 - classy (optional: only for `HybridCosmology` and some validation tests)
 
 ```bash
-pip install numpy scipy matplotlib pandas h5py dynesty getdist pyyaml mpi4py numba
+pip install numpy scipy matplotlib pandas h5py "dynesty>=3.0" getdist pyyaml mpi4py numba
 ```
 
 ---
@@ -177,7 +178,7 @@ The amplitude of the potential is fixed by H(z=0) = H0, so it is not a free para
 | `Pantheon+SHOES` | Pantheon+ calibrated with SH0ES Cepheid anchor |
 | `Union3` | Type Ia Supernovae — Union 3.0 |
 | `DES_Dovekie`| Type Ia Supernovae Dark Energy Survey Supernova Program |
-| `BBN` | Primordial nucleosynthesis prior|
+| `BBN` | Gaussian prior ω_b = 0.02237 ± 0.00015: the Planck 2018 value (arXiv:1807.06209, Table 2), not a measurement of primordial abundances |
 | `CMB θ*` | Compressed CMB likelihood (R, l_a, ω_b), with r_s(z*) computed for each cosmology. Derived with Σm_ν = 0.06 eV: do not use it to constrain Σm_ν |
 | `CC` | Cosmic Chronometers|
 | `RSD` | Redshift-Space Distortions |
@@ -216,6 +217,7 @@ SERTAO/
 │   ├── scalar_field.py
 │   └── hybrid_cosmology.py
 │
+├── CITATION.cff              # How to cite the code
 ├── validation/               # Comparison with DESI DR2 and with Cobaya + CLASS
 ├── likelihoods/              # Likelihood functions 
 ├── data/                     # Observational data files
@@ -330,6 +332,12 @@ CLASS does not know the function H(z) given to `HybridCosmology`: it solves the 
 Full documentation is available in the user manual:
 
 [📄 Download the SERTAO Manual (PDF)](docs/Guia_SERTAO.pdf)
+
+---
+
+## Citation
+
+If you use SERTAO, cite this repository (see [CITATION.cff](CITATION.cff)) and the papers of the data used.
 
 ---
 
