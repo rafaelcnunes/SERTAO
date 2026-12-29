@@ -1,0 +1,30 @@
+# Gaussian prior on a parameter: Pantheon+ calibrated by the SH0ES absolute
+# magnitude, M_B = -19.253 ± 0.027 (arXiv:2112.04510). It measures H0.
+#
+#     name: {mean: 73.0, sigma: 1.0}                    Gaussian
+#     name: {mean: 0.1, sigma: 0.05, min: 0, max: 1}    truncated (min, max or both)
+#
+# Do not repeat information that is already in a dataset: with Pantheon+SHOES
+# this prior would count the calibration twice.
+
+name: LCDM_gaussian_prior
+model: LCDM
+datasets: [Pantheon+]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    0.049        # supernovae do not constrain it
+  Omega_k:    0.0          # flat
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  nu_masses:  single
+  Neff:       3.044
+
+  # absolute magnitude of the supernovae
+  M_B:        {mean: -19.253, sigma: 0.027}
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

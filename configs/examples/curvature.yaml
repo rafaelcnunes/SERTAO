@@ -1,0 +1,21 @@
+# LCDM with free spatial curvature. Omega_k > 0 is an open universe.
+# Any model of theory_models/ accepts it.
+
+name: LCDM_curvature
+model: LCDM
+datasets: [BAO_DESI_DR2, CMB θ*]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+  Omega_k:    [-0.3, 0.3]
+
+  # radiation, fixed (sum_m in eV)
+  sum_m:      0.06
+  nu_masses:  single
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

@@ -46,8 +46,8 @@ class HybridCosmology(GenericCosmology):
     ----------
     H_of_z : callable, optional
         Custom Hubble function H(z) in km/s/Mpc.
-        If None, a flat LambdaCDM background with photons and
-        neutrinos (sum m_nu = 0.06 eV) is used.
+        If None, a LambdaCDM background with photons, neutrinos
+        (sum m_nu = 0.06 eV) and curvature is used.
 
     H0 : float
         Hubble constant in km/s/Mpc.
@@ -63,6 +63,10 @@ class HybridCosmology(GenericCosmology):
 
     class_params : dict, optional
         Additional CLASS parameters.
+
+    Omega_k : float
+        Curvature parameter, also given to CLASS. A custom H_of_z must
+        include it.
 
     CLASS does not know H_of_z: it solves the cosmology described by
     class_params (LambdaCDM with massless neutrinos by default). For another
@@ -84,6 +88,7 @@ class HybridCosmology(GenericCosmology):
         Omega_cdm=0.25,
         sigma8=0.8,
         class_params=None,
+        Omega_k=0.0,
     ):
 
         self.H0 = H0
@@ -97,7 +102,8 @@ class HybridCosmology(GenericCosmology):
             def H_of_z(z):
                 light, light0 = light_species(z, {"H0": H0})
                 return H0 * np.sqrt(self.Omega_m * (1.0 + z)**3 + light
-                                    + 1.0 - self.Omega_m - light0)
+                                    + Omega_k * (1.0 + z)**2
+                                    + 1.0 - self.Omega_m - light0 - Omega_k)
 
         super().__init__(
             H_of_z=H_of_z,
@@ -106,6 +112,7 @@ class HybridCosmology(GenericCosmology):
             Omega_b=Omega_b,
             sigma8_0=sigma8,
             omega_nu=SUM_M_FID / 93.14,
+            Omega_k=Omega_k,
         )
 
         self.class_cosmo = None
@@ -132,6 +139,7 @@ class HybridCosmology(GenericCosmology):
         params.setdefault("h", self.h)
         params.setdefault("Omega_b", self.Omega_b)
         params.setdefault("Omega_cdm", self.Omega_cdm)
+        params.setdefault("Omega_k", self.Omega_k)
 
         # sigma8 is the normalization used by SERTAO.
         #
@@ -392,7 +400,7 @@ class HybridCosmology(GenericCosmology):
 
     def DM(self, z):
         """
-        Return the comoving distance in Mpc.
+        Return the transverse comoving distance in Mpc.
         """
         return super().DM(z)
 

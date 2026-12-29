@@ -1,8 +1,12 @@
 # Flat LCDM.
 #
 # params lists EVERY parameter of the analysis:
-#     name: [min, max]   sampled, uniform prior
-#     name: value        fixed
+#     name: [min, max]                 sampled, uniform prior
+#     name: {mean: 0.7, sigma: 0.1}    sampled, Gaussian prior; optional min, max
+#     name: value                      fixed
+# Omega_k: 0.0 is a flat universe; Omega_k: [-0.3, 0.3] samples the curvature.
+# nu_masses: single (one massive neutrino), degenerate (three equal masses),
+#     normal or inverted (measured mass splittings).
 # Some datasets need one more parameter:
 #     Pantheon+, Pantheon+SHOES   M_B:    [-21, -18]
 #     Union3                      Mcal:   [-20, -17]
@@ -18,9 +22,11 @@ params:
   H0:         [40, 90]
   Omega_cdm:  [0.10, 0.50]
   Omega_b:    [0.02, 0.08]
+  Omega_k:    0.0          # flat
 
   # radiation, fixed (sum_m in eV)
   sum_m:      0.06
+  nu_masses:  single
   Neff:       3.044
 
 sampler: {nlive: 300, dlogz: 0.1}

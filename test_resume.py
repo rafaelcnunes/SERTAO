@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 
 from SERTAO import MCMC
 from SERTAO.engine import LikelihoodEngine
+from SERTAO.priors import Gaussian, Prior
 from theory_models.LCDM import H_model
 
 PRIORS = {"H0": (60.0, 80.0), "Omega_b": (0.03, 0.07)}
@@ -100,7 +101,7 @@ def test_interrupted_run_is_continued():
             MCMC._SERTAOLikelihood(
                 LikelihoodEngine(("BBN", "CC"), os.path.join(ROOT, "data")),
                 PRIORS, H_model),
-            MCMC.UniformPrior(PRIORS), 40, "rwalk")
+            Prior(PRIORS), 40, "rwalk")
         sampler.run_nested(maxiter=60, add_live=False, print_progress=False)
         partial = np.array(sampler.results.samples)
         path = os.path.join(out, "T_checkpoint_rank0.pkl")
@@ -134,7 +135,7 @@ def test_workers_share_one_run():
         path = os.path.join(out, "T_checkpoint_rank0.pkl")
         likelihood = MCMC._SERTAOLikelihood(
             LikelihoodEngine(("BBN", "CC"), os.path.join(ROOT, "data")), PRIORS, H_model)
-        s = MCMC._new_sampler(likelihood, MCMC.UniformPrior(PRIORS), 40, "rwalk")
+        s = MCMC._new_sampler(likelihood, Prior(PRIORS), 40, "rwalk")
         s.run_nested(maxiter=60, add_live=False, print_progress=False)
         first = np.array(s.results.samples)
         s.save(path)
@@ -183,7 +184,8 @@ def test_mpi_reports_the_combined_evidence():
         with open(config, "w") as f:
             f.write("{name: T, model: LCDM, datasets: [BBN, CC], params: "
                     "{H0: [60, 80], Omega_b: [0.03, 0.07], "
-                    "Omega_cdm: 0.26, sum_m: 0.06, Neff: 3.044}}")
+                    "Omega_cdm: 0.26, Omega_k: 0, sum_m: 0.06, "
+                    "nu_masses: single, Neff: 3.044}}")
         # MPI is already running in this process: do not pass its state on
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("OMPI_", "PMIX_", "PRTE_"))}
@@ -232,7 +234,8 @@ def test_run_script_uses_the_model_pre_check():
         with open(config, "w") as f:
             f.write("{name: T, model: fake_model, datasets: [BBN, CC], params: "
                     "{H0: [60, 80], Omega_b: [0.03, 0.07], "
-                    "Omega_cdm: 0.26, sum_m: 0.06, Neff: 3.044}}")
+                    "Omega_cdm: 0.26, Omega_k: 0, sum_m: 0.06, "
+                    "nu_masses: single, Neff: 3.044}}")
         try:
             sys.argv = ["run.py", config, "--nlive", "40", "--dlogz", "1",
                         "--output", out]
@@ -317,6 +320,56 @@ def test_derived_parameters_depend_on_the_analysis():
         priors = {**PRIORS, "Omega_m": (0.0, 1.0)}
         _run(out, priors=priors)
         assert _load_chains(out).getParamNames().list() == [*priors, "omega_b"]
+
+
+def test_prior_transform_has_the_right_quantiles():
+    from scipy.stats import norm, truncnorm
+    u = np.array([1e-9, 1e-3, 0.16, 0.5, 0.84, 0.999, 1 - 1e-9])
+    for prior, ref in (((60.0, 80.0), 60 + 20 * u),
+                       (Gaussian(73.0, 1.5), norm(73.0, 1.5).ppf(u)),
+                       (Gaussian(0.1, 0.05, 0.0), truncnorm(-2, np.inf, 0.1, 0.05).ppf(u)),
+                       (Gaussian(5.0, 2.0, 4.0, 5.5), truncnorm(-0.5, 0.25, 5, 2).ppf(u)),
+                       (Gaussian(1.0, 2.0, 1.0), truncnorm(0, np.inf, 1, 2).ppf(u))):
+        p = Prior({"a": (0.0, 1.0), "x": prior})
+        x = np.array([p(np.array([0.3, ui])) for ui in u])
+        assert np.all(x[:, 0] == 0.3) and np.allclose(x[:, 1], ref, rtol=1e-6, atol=1e-12), prior
+    for wrong in ((1.0, 0.0), (1.0, -1.0), (1.0, np.nan), (1.0, 1.0, 2.0), (1.0, 1.0, -9.0, 0.0)):
+        try:
+            Gaussian(*wrong)
+        except ValueError:
+            continue
+        raise AssertionError(f"Gaussian{wrong} accepted")
+
+
+def test_gaussian_prior_gives_the_analytic_evidence_and_posterior():
+    """Gaussian x Gaussian, with the BBN likelihood on omega_b at fixed H0."""
+    h2, m, s = 0.7**2, 0.0230, 0.0003                 # prior on omega_b
+    d, e = 0.02230, 0.00014                           # BBN likelihood
+    for prior in (Gaussian(m / h2, s / h2), Gaussian(m / h2, s / h2, 0.0, 1.0)):
+        with tempfile.TemporaryDirectory() as out:
+            r = _run(out, ("BBN",), {"Omega_b": prior}, nlive=400, dlogz=0.01,
+                     fixed={"H0": 70.0, "Omega_cdm": 0.26})
+        # the likelihood is not normalised: L = 1 at the peak
+        logZ = (0.5 * np.log(e**2 / (e**2 + s**2)) - 0.5 * (m - d)**2 / (e**2 + s**2))
+        assert abs(r["logZ"] - logZ) < 4 * r["logZerr"] + 0.02, (r["logZ"], logZ)
+        x   = r["samples"][:, 0] * h2
+        var = 1 / (1 / s**2 + 1 / e**2)
+        mean = np.average(x, weights=r["weights"])
+        assert abs(mean - var * (m / s**2 + d / e**2)) < 0.15 * np.sqrt(var)
+        std = np.sqrt(np.average((x - mean)**2, weights=r["weights"]))
+        assert abs(std / np.sqrt(var) - 1) < 0.12
+
+
+def test_getdist_reads_the_limits_of_a_gaussian_prior():
+    """No limit where the prior has none: GetDist would assume a sharp edge."""
+    priors = {"H0": Gaussian(70.0, 2.0), "Omega_b": Gaussian(0.045, 0.002, 0.0)}
+    with tempfile.TemporaryDirectory() as out:
+        _run(out, priors=priors)
+        r = _load_chains(out).ranges
+        assert r.getLower("H0") is None and r.getUpper("H0") is None
+        assert r.getLower("Omega_b") == 0.0 and r.getUpper("Omega_b") is None
+        _refused(out, "priors", priors={**priors, "H0": Gaussian(70.0, 2.5)})
+        _refused(out, "priors", priors={**priors, "H0": (60.0, 80.0)})
 
 
 if __name__ == "__main__":

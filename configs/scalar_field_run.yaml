@@ -10,6 +10,7 @@ params:
   H0:         [40, 90]
   Omega_cdm:  [0.10, 0.50]
   Omega_b:    [0.02, 0.06]
+  Omega_k:    0.0          # flat
 
   # potential: initial slope |V'/V| and exponent n > 1
   lambda_phi: [0.01, 2.0]
@@ -17,6 +18,7 @@ params:
 
   # radiation, fixed (sum_m in eV)
   sum_m:      0.06
+  nu_masses:  single
   Neff:       3.044
 
 sampler: {nlive: 300, dlogz: 0.1}

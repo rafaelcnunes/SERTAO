@@ -10,9 +10,11 @@ params:
   H0:         [40, 90]
   Omega_cdm:  [0.10, 0.50]
   Omega_b:    [0.02, 0.08]
+  Omega_k:    0.0          # flat
 
   # radiation, fixed (sum_m in eV)
   sum_m:      0.06
+  nu_masses:  single
   Neff:       3.044
 
   # amplitude of matter fluctuations today

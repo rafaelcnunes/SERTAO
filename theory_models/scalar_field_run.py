@@ -38,13 +38,13 @@ PRIORS = {
 # H(z) model
 #
 # The amplitude of the potential is not a parameter: it is fixed by
-# flatness, H(z=0) = H0.
+# the condition H(z=0) = H0.
 # ================================================================
 
 @lru_cache(maxsize=16)
-def _solve(lam, n, H0, Omega_cdm, Omega_b, light):
+def _solve(lam, n, H0, Omega_cdm, Omega_b, others):
     """Field solution for one point, or None if it is unphysical."""
-    p = dict(light, H0=H0, Omega_cdm=Omega_cdm, Omega_b=Omega_b)
+    p = dict(others, H0=H0, Omega_cdm=Omega_cdm, Omega_b=Omega_b)
     try:
         return Quintessence(PowerLawPotential(n, lam), p)
     except ValueError:
@@ -52,10 +52,11 @@ def _solve(lam, n, H0, Omega_cdm, Omega_b, light):
 
 
 def H_model(z, p):
-    """H(z) for flat quintessence + matter + photons + neutrinos."""
-    light = tuple((k, float(p[k])) for k in ('sum_m', 'Neff') if k in p)
+    """H(z) for quintessence + matter + photons + neutrinos + curvature."""
+    others = tuple((k, p[k]) for k in ('Omega_k', 'sum_m', 'Neff', 'nu_masses')
+                   if k in p)
     sol = _solve(float(p['lambda_phi']), float(p['n_pot']), float(p['H0']),
-                 float(p['Omega_cdm']), float(p['Omega_b']), light)
+                 float(p['Omega_cdm']), float(p['Omega_b']), others)
     if sol is None:
         return np.full(np.shape(z), np.nan)[()]
     return sol.H(z)

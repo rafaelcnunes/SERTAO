@@ -189,7 +189,7 @@ def test_models_H_matches_class():
                 T_ncdm=T_NU_RATIO * (3.044 / 3)**0.25, tol_ncdm_bg=1e-8)
     fld = dict(base, Omega_Lambda=0, use_ppf="yes")
     deg = dict(base, N_ur=0, m_ncdm=0.02, deg_ncdm=3)
-    cases = [(LCDM, {}, base), (LCDM_neutrinos, {"sum_m": 0.06}, deg),
+    cases = [(LCDM, {}, base), (LCDM_neutrinos, {"sum_m": 0.06, "nu_masses": "degenerate"}, deg),
              (wCDM, {"w0": -0.8}, dict(fld, w0_fld=-0.8, wa_fld=0)),
              (w0waCDM, {"w0": -0.75, "wa": -0.9},
               dict(fld, w0_fld=-0.75, wa_fld=-0.9))]
@@ -699,7 +699,7 @@ def test_scf_potentials_are_consistent():
             assert abs(pot(phi)[1] - num) < 1e-7, _label(pot)
 
 
-def _klein_gordon(pot, q, z):
+def _klein_gordon(pot, q, z, Omega_k=0.0):
     """
     Independent solution: phi'' + (3 + dlnH/dN) phi' + 3 U'/E^2 = 0, with
     dlnH/dN from the pressure of every component and an adaptive integrator
@@ -713,8 +713,10 @@ def _klein_gordon(pot, q, z):
         x = np.exp(-N); z = x - 1
         g, n = OMEGA_GAMMA_H2 * x**4 / h2, nu.omega_nu(z) / h2
         V, dV = pot(phi)
-        E2 = (Om * x**3 + g + n + alpha * V) / (1 - dphi**2 / 6)
-        P = g / 3 + n * nu.w(z) + E2 * dphi**2 / 6 - alpha * V
+        E2 = (Om * x**3 + g + n + Omega_k * x**2 + alpha * V) / (1 - dphi**2 / 6)
+        # In dlnH/dN, curvature acts as a component with w = -1/3
+        P = (g / 3 + n * nu.w(z) - Omega_k * x**2 / 3
+             + E2 * dphi**2 / 6 - alpha * V)
         return E2, P, V, dV
 
     def rhs(N, y):
@@ -916,6 +918,233 @@ def test_pantheon_covariance_has_the_order_of_the_table():
     assert np.median(r["near"]) > 0.3 and np.median(r["far"]) > 0.3, (
         np.median(r["near"]), np.median(r["far"]))
     assert t["zHD"].min() > 0.001 and t["IS_CALIBRATOR"].sum() == 77
+
+
+def test_likelihoods_match_cobaya():
+    """
+    chi2 of Cobaya 3.6.2 + CLASS 3.4.1 (validation/compare_cobaya.py), with
+    the absolute magnitude at its best value. Union3 and BAO have the same
+    normalisation; DES_Dovekie differs by a constant.
+    """
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import w0waCDM
+    #  H0, omega_cdm, omega_b, Omega_k, w0, wa  ->  BAO DR2, Union3, Dovekie, Pantheon+
+    reference = (
+        ((67.36, 0.120, 0.02237, 0, -1, 0), (29.7546, 26.3716, 1632.4082, 1403.7363)),
+        ((68.5, 0.1175, 0.0223, 0, -1, 0), (10.4760, 28.7569, 1635.7128, 1406.1840)),
+        ((66.0, 0.125, 0.0221, 0, -0.7, -1.0), (10.5870, 21.7361, 1641.2190, 1416.6543)),
+        ((64.0, 0.128, 0.0224, 0, -0.45, -1.7), (11.2858, 32.1266, 1697.8731, 1471.7605)),
+        ((70.0, 0.115, 0.0225, 0, -1.1, 0.2), (13.6357, 39.9040, 1657.9389, 1423.4602)),
+        ((67.0, 0.118, 0.0223, 0.05, -1, 0), (18.7066, 24.2193, 1630.9567, 1402.5336)),
+        ((69.0, 0.122, 0.0222, -0.05, -0.9, -0.3), (15.7596, 27.2426, 1633.1711, 1404.6689)))
+    bao, u3, dov = (LikelihoodEngine([d], DATA, compress_sne=False)
+                    for d in ("BAO_DESI_DR2", "Union3", "DES_Dovekie"))
+    t, C = _pantheon()
+    use  = (t["zHD"] > 0.01).to_numpy()          # the selection of Cobaya: 1590
+    W    = np.linalg.inv(np.linalg.cholesky(C[np.ix_(use, use)]))
+    t    = t[use]
+
+    def best(residual):                          # minimum over an offset
+        one = residual[1] @ residual[1]
+        return residual[0] @ residual[0] - (residual[0] @ residual[1])**2 / one
+
+    rows = []
+    for (H0, oc, ob, Ok, w0, wa), ref in reference:
+        h2 = (H0 / 100)**2
+        p  = dict(H0=H0, Omega_cdm=oc / h2, Omega_b=ob / h2, Omega_k=Ok, w0=w0, wa=wa)
+        th, pr, H = list(p.values()), {k: 0 for k in p}, w0waCDM.H_model
+        c  = _curved(w0waCDM, p, Ok)
+        L  = u3.u3
+        got = [-2 * bao.log_likelihood(th, pr, H),
+               best(np.linalg.solve(L.cov_cholesky, np.column_stack(
+                   [L.mu_obs - L.calculate_mu_theory(c, 0.0), np.ones(L.n_sne)])).T),
+               -2 * dov.log_likelihood(th, pr, H),
+               best((W @ np.column_stack([
+                   t["m_b_corr"] - 5 * np.log10((1 + t["zHEL"]) * c.DM(t["zHD"].to_numpy())),
+                   np.ones(len(t))])).T)]
+        rows.append(np.subtract(got, ref))
+    d = np.array(rows)
+    assert np.all(np.abs(d[:, 0]) < 0.04), d[:, 0]
+    assert np.all(np.abs(d[:, 1]) < 2e-3), d[:, 1]
+    assert np.all(np.abs(d[:, 2] - d[:, 2].mean()) < 5e-3), d[:, 2]
+    assert np.all(np.abs(d[:, 3]) < 0.02), d[:, 3]
+
+
+# ================================================================
+# 7. Curvature
+# ================================================================
+
+def _curved(model, p, Omega_k, **kw):
+    p = {**p, "Omega_k": Omega_k}
+    return _cosmo(model, p, Omega_k=Omega_k, **kw)
+
+
+def test_curved_distances_match_analytic_solutions():
+    from SERTAO.cosmology import GenericCosmology
+    z, H0 = np.array([0.01, 0.3, 1.0, 2.33, 1090.0]), 70.0
+    # Empty universe (Milne), Omega_k = 1
+    c = GenericCosmology(lambda z: H0 * (1 + z), H0, 0.3, 0.05, Omega_k=1.0)
+    ref = c.c / H0 * np.sinh(np.log1p(z))
+    assert np.allclose(c.DM(z), ref, rtol=2e-6)
+    # Matter + curvature, open and closed: Mattig's formula
+    for Om in (0.3, 1.5):
+        H = lambda z: H0 * np.sqrt(Om * (1 + z)**3 + (1 - Om) * (1 + z)**2)
+        c = GenericCosmology(H, H0, Om, 0.05, Omega_k=1 - Om)
+        ref = (2 * c.c / (H0 * Om**2 * (1 + z))
+               * (Om * z + (Om - 2) * (np.sqrt(1 + Om * z) - 1)))
+        assert np.allclose(c.DM(z), ref, rtol=2e-5), Om
+        assert np.allclose(c.DL(z), (1 + z) * ref, rtol=2e-5)
+        assert np.allclose(c.DA(z), ref / (1 + z), rtol=2e-5)
+        assert np.allclose(c.DV(z)**3, ref**2 * z * c.DH(z), rtol=5e-5)
+        assert np.allclose(c.distance_modulus(z),
+                           5 * np.log10((1 + z) * ref) + 25, rtol=1e-5)
+        assert abs(c.DM(0.3) / ref[1] - 1) < 2e-5              # scalar z
+
+
+def test_curvature_is_continuous_at_zero():
+    from theory_models import LCDM
+    z = np.array([0.1, 1.0, 1090.0])
+    flat = _cosmo(LCDM, PLANCK)
+    assert np.array_equal(_curved(LCDM, PLANCK, 0.0).DM(z), flat.DM(z))
+    for Ok in (1e-10, -1e-10):
+        assert np.allclose(_curved(LCDM, PLANCK, Ok).DM(z), flat.DM(z), rtol=1e-8)
+
+
+def test_beyond_the_antipode_of_a_closed_universe_there_is_no_distance():
+    """sin(x) is positive again for x > 2 pi: it must not be used."""
+    from SERTAO.cosmology import GenericCosmology
+    c = GenericCosmology(lambda z: 70.0 * (1 + z)**0.1, 70.0, 0.3, 0.05, Omega_k=-1.0)
+    x = c.comoving_distance(np.array([1.0, 4.0, 8.0])) * 70.0 / c.c
+    assert x[0] < np.pi < x[1] < 2 * np.pi < x[2] < 3 * np.pi
+    DM = c.DM(np.array([1.0, 4.0, 8.0]))
+    assert np.isfinite(DM[0]) and np.all(np.isnan(DM[1:]))
+
+
+def test_curved_models_match_class():
+    from theory_models import LCDM, LCDM_neutrinos, wCDM, w0waCDM
+    nu = dict(N_ur=2.0328, N_ncdm=1, m_ncdm=0.06)
+    z  = np.array([0.1, 0.51, 1.32, 2.33, 1090.0])
+    for M, p, extra in (
+            (LCDM, {}, {}),
+            (LCDM_neutrinos, {"sum_m": 0.06}, {}),
+            (wCDM, {"w0": -0.9}, dict(Omega_Lambda=0, w0_fld=-0.9, wa_fld=0)),
+            (w0waCDM, {"w0": -0.8, "wa": -0.7},
+             dict(Omega_Lambda=0, w0_fld=-0.8, wa_fld=-0.7, use_ppf="yes"))):
+        for Ok in (-0.1, 0.15):
+            c = _class(Omega_k=Ok, **nu, **extra)
+            s = _curved(M, {**PLANCK, **p}, Ok)
+            H = np.array([c.Hubble(x) for x in z]) * s.c
+            D = np.array([c.angular_distance(x) * (1 + x) for x in z])
+            label = (M.__name__, Ok)
+            assert np.allclose(s.H(z), H, rtol=1e-4), label
+            assert np.allclose(s.DM(z), D, rtol=2e-4), label
+            assert abs(s.rd_sound_horizon() / c.rs_drag() - 1) < 1e-4, label
+
+
+def test_every_model_accepts_curvature():
+    """H(0) = H0 for any Omega_k, and Omega_k = 0 is the flat model."""
+    from theory_models import LCDM, LCDM_neutrinos, scalar_field_run, wCDM, w0waCDM
+    p = {**PLANCK, "sum_m": 0.06, "Neff": 3.044, "w0": -0.9, "wa": -0.2,
+         "lambda_phi": 0.7, "n_pot": 2.0}
+    z = np.array([0.0, 0.5, 3.0, 1000.0])
+    for M in (LCDM, LCDM_neutrinos, scalar_field_run, wCDM, w0waCDM):
+        assert np.array_equal(M.H_model(z, p), M.H_model(z, {**p, "Omega_k": 0.0}))
+        for Ok in (-0.2, 0.2):
+            H = M.H_model(z, {**p, "Omega_k": Ok})
+            assert abs(H[0] / p["H0"] - 1) < 1e-9, M.__name__
+            assert abs(H[1] / M.H_model(z, p)[1] - 1) > 0.01, M.__name__
+
+
+def test_scf_with_curvature():
+    """Independent Klein-Gordon solution, and LCDM for a frozen field."""
+    from SERTAO.scalar_field import ExponentialPotential, Quintessence
+    from theory_models import LCDM
+    z = np.array([0.0, 0.1, 0.5, 1.0, 2.33, 10.0, 90.0])
+    solved = 0
+    for Ok in (-0.15, 0.15):
+        p = {**PLANCK, "Omega_k": Ok}
+        for pot in _potentials():
+            try:
+                q = Quintessence(pot, p)
+            except ValueError:
+                assert not _thawing_solution_exists(pot, p), (Ok, _label(pot))
+                continue
+            solved += 1
+            E, w = _klein_gordon(pot, q, z, Ok)
+            assert np.max(np.abs(q.H(z) / p["H0"] / E - 1)) < 2e-6, (Ok, _label(pot))
+            assert np.max(np.abs(q.w_phi(z) - w)) < 2e-5, (Ok, _label(pot))
+        q = Quintessence(ExponentialPotential(1e-4), p)       # 1 + w ~ lambda^2
+        assert np.allclose(q.H(z), LCDM.H_model(z, p), rtol=1e-8)
+    assert solved >= 13        # of 14; with Omega_k < 0 more dark energy is needed
+
+
+def test_growth_in_an_open_universe():
+    """Matter + curvature has an analytic growing mode."""
+    from SERTAO.cosmology import GenericCosmology
+    Om, H0, z = 0.3, 70.0, np.array([0.0, 0.5, 1.0, 3.0])
+    H = lambda z: H0 * np.sqrt(Om * (1 + z)**3 + (1 - Om) * (1 + z)**2)
+    c = GenericCosmology(H, H0, Om, 0.05, Omega_k=1 - Om)
+    def D(z):
+        x = (1 / Om - 1) / (1 + z)
+        return 1 + 3 / x + 3 * np.sqrt((1 + x) / x**3) * np.log(np.sqrt(1 + x) - np.sqrt(x))
+    assert np.allclose(c.growth_factor(z), D(z) / D(0.0), rtol=3e-4)
+
+
+def test_every_distance_likelihood_sees_the_curvature():
+    """Same H(z), different geometry: only the transverse distances change."""
+    from SERTAO.cosmology import GenericCosmology
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import LCDM
+    for data, extra in (("BAO_DESI_DR2", {}), ("BAO_DESI_DR1", {}), ("BAO_2D", {}),
+                        ("CMB θ*", {}), ("FS_DESI", {"sigma8": 0.81}),
+                        ("Pantheon+", {"M_B": -19.4}), ("Union3", {"Mcal": -18.0}),
+                        ("Pantheon+SHOES", {"M_B": -19.4}), ("DES_Dovekie", {})):
+        p = {**PLANCK, **extra}
+        pr, th = {k: (0, 1) for k in p}, list(p.values())
+        lnL = [LikelihoodEngine([data], DATA, fixed_params={"Omega_k": Ok})
+               .log_likelihood(th, pr, lambda z, q: LCDM.H_model(z, {**q, "Omega_k": 0.0}))
+               for Ok in (0.0, 0.1)]
+        assert np.all(np.isfinite(lnL)) and abs(lnL[1] - lnL[0]) > 0.1, (data, lnL)
+    # and the growth and H(z) data do not
+    for data in ("CC", "RSD", "f", "BBN"):
+        p = {**PLANCK, "sigma8": 0.81}
+        pr, th = {k: (0, 1) for k in p}, list(p.values())
+        lnL = [LikelihoodEngine([data], DATA, fixed_params={"Omega_k": Ok})
+               .log_likelihood(th, pr, lambda z, q: LCDM.H_model(z, {**q, "Omega_k": 0.0}))
+               for Ok in (0.0, 0.1)]
+        assert lnL[0] == lnL[1], data
+
+
+def test_neutrino_masses_follow_the_parameters():
+    """nu_masses selects the configuration, in every model."""
+    from SERTAO.neutrinos import OMEGA_GAMMA_H2, Neutrinos, light_species, neutrino_masses
+    from theory_models import LCDM, LCDM_neutrinos, scalar_field_run, wCDM, w0waCDM
+    p = {**PLANCK, "sum_m": 0.12, "Neff": 3.044, "w0": -0.9, "wa": -0.2,
+         "lambda_phi": 0.7, "n_pot": 2.0}
+    z = np.array([0.0, 0.5, 30.0, 300.0])
+    H = {}
+    for cfg in ("degenerate", "single", "normal", "inverted"):
+        ref = Neutrinos(neutrino_masses(0.12, cfg), 3.044).omega_nu(z)
+        got = light_species(z, {**p, "nu_masses": cfg})[0] * 0.6736**2
+        assert np.allclose(got - OMEGA_GAMMA_H2 * (1 + z)**4, ref, rtol=1e-9), cfg
+        for M in (LCDM, LCDM_neutrinos, scalar_field_run, wCDM, w0waCDM):
+            H[M.__name__, cfg] = M.H_model(z, {**p, "nu_masses": cfg})
+    for M in (LCDM, LCDM_neutrinos, scalar_field_run, wCDM, w0waCDM):
+        assert np.array_equal(M.H_model(z, p), H[M.__name__, "single"])     # default
+        assert abs(H[M.__name__, "single"][3] / H[M.__name__, "degenerate"][3] - 1) > 1e-5
+    _raises(ValueError, light_species, 0.0, {**p, "nu_masses": "wrong"})
+
+
+def test_hybrid_with_curvature():
+    from SERTAO.hybrid_cosmology import HybridCosmology
+    z = np.array([0.5, 2.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")          # same background in CLASS
+        h = HybridCosmology(H0=67.36, Omega_b=0.0493, Omega_cdm=0.2644, sigma8=0.81,
+                            Omega_k=0.1, class_params={"output": "mPk"})
+    D = np.array([h.class_cosmo.angular_distance(x) * (1 + x) for x in z])
+    assert np.allclose(h.DM(z), D, rtol=3e-3)
+    h.close_class()
 
 
 # ================================================================

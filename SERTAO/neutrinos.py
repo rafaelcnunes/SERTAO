@@ -118,6 +118,9 @@ def _inverted(m):
 _HIERARCHY = {"normal": _normal, "inverted": _inverted}
 
 
+MASS_CONFIGS = ("single", "degenerate", "normal", "inverted")
+
+
 def minimum_sum(config):
     """Smallest sum of masses [eV] allowed by a mass configuration."""
     return float(sum(_HIERARCHY[config](0.0))) if config in _HIERARCHY else 0.0
@@ -199,16 +202,17 @@ def get_neutrinos(sum_m=SUM_M_FID, N_eff=NEFF_FID, config="single"):
     return Neutrinos(neutrino_masses(sum_m, config), N_eff)
 
 
-def light_species(z, p, config="single"):
+def light_species(z, p):
     """
     Photons + neutrinos in units of today's critical density.
 
-    Reads H0 and, optionally, 'sum_m' [eV] and 'Neff' from `p` (defaults:
-    Planck baseline). Returns (value at z, value today); the second closes
-    the energy budget of a flat model.
+    Reads H0 and, optionally, 'sum_m' [eV], 'Neff' and 'nu_masses' (see
+    neutrino_masses) from `p`; the defaults are the Planck baseline. Returns
+    (value at z, value today); the second closes the energy budget.
     """
     h2 = (p["H0"] / 100.0)**2
     nu = get_neutrinos(float(p.get("sum_m", SUM_M_FID)),
-                       float(p.get("Neff", NEFF_FID)), config)
+                       float(p.get("Neff", NEFF_FID)),
+                       p.get("nu_masses", "single"))
     return ((OMEGA_GAMMA_H2 * (1.0 + z)**4 + nu.omega_nu(z)) / h2,
             (OMEGA_GAMMA_H2 + nu.omega_nu0) / h2)

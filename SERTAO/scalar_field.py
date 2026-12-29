@@ -15,7 +15,7 @@ and the field has, in units of today's critical density,
 Thawing initial conditions: Hubble friction holds the field at phi_ini until
 late times, so potentials are parametrised by their initial slope
 lambda = |V'/V|. The amplitude alpha is not free: it is solved for so that the
-universe is flat today, E(z=0) = 1.
+total density today is the critical one, E(z=0) = 1.
 
 Not every (lambda, potential) has a solution. For steep potentials the field
 rolls down before it can dominate, and Omega_phi today has a maximum below the
@@ -171,18 +171,18 @@ _rk4_compiled = compiled(_rk4)
 
 class Quintessence:
     """
-    Flat universe with a quintessence field.
+    Universe with a quintessence field, matter, radiation and curvature.
 
     Parameters
     ----------
     potential : Potential
-    p : dict with H0, Omega_cdm, Omega_b and optionally sum_m, Neff
-    nu_config : neutrino mass configuration (see SERTAO.neutrinos)
+    p : dict with H0, Omega_cdm, Omega_b and optionally Omega_k, sum_m, Neff
+        and nu_masses (see SERTAO.neutrinos)
 
     H(z) is accurate to 1e-5 over the priors of theory_models/scalar_field_run,
     and to 2e-4 for exponentials with lam ~ 1.9, where alpha can be > 100.
 
-    Raises ValueError if no amplitude of the potential gives a flat universe,
+    Raises ValueError if no amplitude of the potential gives H(z=0) = H0,
     e.g. when the potential is so steep that the field never dominates.
     """
 
@@ -190,35 +190,36 @@ class Quintessence:
     _STEPS = 100
     _TOL   = 1e-11    # on Omega_phi today
 
-    def __init__(self, potential, p, nu_config="single"):
+    def __init__(self, potential, p):
         self.potential = potential
         self.p         = dict(p)
-        self.nu_config = nu_config
         self.H0        = p["H0"]
         self.Omega_m   = p["Omega_cdm"] + p["Omega_b"]
+        self.Omega_k   = p.get("Omega_k", 0.0)
 
-        self._target = float(1.0 - self.Omega_m
-                             - light_species(0.0, p, nu_config)[1])
+        self._target = float(1.0 - self.Omega_m - self.Omega_k
+                             - light_species(0.0, p)[1])
         if not self._target > 0.0:
-            raise ValueError("No dark energy left in a flat universe: "
+            raise ValueError("No dark energy left: "
                              f"Omega_phi = {self._target:.4f}")
 
-        # Matter + radiation at the nodes and midpoints of the RK4 steps
+        # Matter + radiation + curvature at the nodes and midpoints of the RK4 steps
         self._N  = np.linspace(-math.log1p(self._Z_INI), 0.0, 2 * self._STEPS + 1)
-        self._bg = self._matter_radiation(np.expm1(-self._N))
+        self._bg = self._other_terms(np.expm1(-self._N))
 
         self.alpha = self._find_amplitude()
         phi, q, V, dV = self._integrate(self.alpha)
         if np.any(dV * dV[0] <= 0.0):
-            raise ValueError("Flatness is only reached after the field has "
+            raise ValueError("H(z=0) = H0 is only reached after the field has "
                              "crossed the minimum of the potential")
         self._interpolate(phi, q, V, dV)
 
     # ── Solution ──────────────────────────────────────────────────
 
-    def _matter_radiation(self, z):
-        return (self.Omega_m * (1.0 + z)**3
-                + light_species(z, self.p, self.nu_config)[0])
+    def _other_terms(self, z):
+        """Matter + radiation + curvature in E^2(z)."""
+        return (self.Omega_m * (1.0 + z)**3 + self.Omega_k * (1.0 + z)**2
+                + light_species(z, self.p)[0])
 
     def _integrate(self, alpha):
         """RK4 from z = _Z_INI to today: arrays phi, q, V and V'."""
@@ -228,7 +229,7 @@ class Quintessence:
         return _rk4_compiled(pot.kernel, pot.args, pot.phi_ini, alpha, h, self._bg)
 
     def _excess(self, alpha):
-        """Omega_phi today minus the value required by flatness."""
+        """Omega_phi today minus the value required by H(z=0) = H0."""
         _, q, V, _ = self._integrate(alpha)
         return q[-1]**2 / 6.0 + alpha * V[-1] - self._target
 
@@ -257,7 +258,7 @@ class Quintessence:
         except OverflowError:       # nearly flat slope: a1 out of range
             pass
         raise ValueError("The field cannot reach the dark energy density "
-                         "required by flatness")
+                         "required by H(z=0) = H0")
 
     def _interpolate(self, phi, q, V, dV):
         """Nodal values and exact derivatives in N, for Hermite splines."""
@@ -291,7 +292,7 @@ class Quintessence:
         return self._eval("q", z)**2 / (3.0 * self.rho_phi(z)) - 1.0
 
     def _E2(self, z):
-        return self._matter_radiation(z) + self.rho_phi(z)
+        return self._other_terms(z) + self.rho_phi(z)
 
     def Omega_phi(self, z):
         """Density parameter rho_phi(z) / rho_crit(z)."""

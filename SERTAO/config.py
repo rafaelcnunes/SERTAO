@@ -7,8 +7,10 @@ Run configuration in YAML.
     params:                            # EVERY parameter of the analysis
       H0:        [40, 90]              # interval: sampled, uniform prior
       Omega_cdm: [0.10, 0.50]
-      Omega_b:   [0.02, 0.08]
-      sum_m:     0.06                  # number: fixed
+      Omega_b:   {mean: 0.049, sigma: 0.001}   # Gaussian prior; optional min, max
+      Omega_k:   0.0                   # number: fixed. 0 = flat
+      sum_m:     0.06
+      nu_masses: single                # or degenerate, normal, inverted
       Neff:      3.044
     sampler: {nlive: 300, dlogz: 0.1}  # optional; method: rwalk or unif
     output: chains/                    # optional
@@ -34,6 +36,8 @@ import yaml
 from SERTAO.cosmology import GenericCosmology
 from SERTAO.engine import PLANCK_DEFAULTS, LikelihoodEngine
 from SERTAO.MCMC import METHODS
+from SERTAO.neutrinos import MASS_CONFIGS, minimum_sum
+from SERTAO.priors import Gaussian, extremes, is_prior
 
 ROOT       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT, "theory_models")
@@ -42,13 +46,16 @@ _KEYS    = ("name", "model", "datasets", "params", "sampler", "output",
             "compress_sne")
 _SAMPLER = {"nlive": 300, "dlogz": 0.1, "method": "rwalk"}
 _OUTPUT  = "chains"
+_GAUSSIAN = ("mean", "sigma", "min", "max")
 
 # Used by the engine for every model, with suggested values
 _COMMON_PARAMS = {
     "H0":        (40.0, 90.0),
     "Omega_cdm": (0.10, 0.50),
     "Omega_b":   (0.02, 0.08),
+    "Omega_k":   PLANCK_DEFAULTS["Omega_k"],
     "sum_m":     PLANCK_DEFAULTS["sum_m"],
+    "nu_masses": PLANCK_DEFAULTS["nu_masses"],
     "Neff":      PLANCK_DEFAULTS["Neff"],
 }
 
@@ -71,7 +78,7 @@ class RunConfig:
     name:     str
     model:    str
     datasets: list
-    params:   dict            # {name: (min, max) if sampled, or float if fixed}
+    params:   dict            # {name: (min, max) or Gaussian if sampled, or value}
     nlive:    int
     dlogz:    float
     output:   str
@@ -81,18 +88,17 @@ class RunConfig:
 
     @property
     def priors(self):
-        return {k: v for k, v in self.params.items() if isinstance(v, tuple)}
+        return {k: v for k, v in self.params.items() if is_prior(v)}
 
     @property
     def fixed(self):
-        return {k: v for k, v in self.params.items() if not isinstance(v, tuple)}
+        return {k: v for k, v in self.params.items() if not is_prior(v)}
 
     def to_yaml(self):
         """Complete configuration, plus the code version as a comment."""
         body = {
             "name": self.name, "model": self.model, "datasets": self.datasets,
-            "params": {k: list(v) if isinstance(v, tuple) else v
-                       for k, v in self.params.items()},
+            "params": {k: _to_yaml(v) for k, v in self.params.items()},
             "sampler": {"nlive": self.nlive, "dlogz": self.dlogz,
                         "method": self.method},
             "output": self.output,
@@ -197,7 +203,7 @@ def _validate(raw, overrides):
 
     model  = load_model(str(raw["model"]))
     params = _params(raw["params"], str(raw["model"]), model, datasets)
-    _check_model_accepts(model, params, datasets)
+    _check_model_accepts(str(raw["model"]), model, params, datasets)
 
     sampler = raw.get("sampler") or {}
     if not isinstance(sampler, dict):
@@ -237,7 +243,8 @@ def _validate(raw, overrides):
 def _params(raw, model_name, model, datasets):
     """{name: (min, max) or number}, checked against what the run needs."""
     if not isinstance(raw, dict):
-        raise ConfigError("params: expected 'name: [min, max]' or 'name: value'")
+        raise ConfigError("params: expected 'name: [min, max]', "
+                          "'name: {mean: ..., sigma: ...}' or 'name: value'")
 
     # What the run needs, who needs it and a suggested value
     needed = {k: (v, f"the model {model_name}") for k, v in model.PRIORS.items()}
@@ -260,30 +267,61 @@ def _params(raw, model_name, model, datasets):
                           "example ([min, max] = sampled, number = fixed):\n"
                           + "\n".join(lines))
 
-    params = {}
-    for k, v in raw.items():
-        if isinstance(v, list):
-            if len(v) != 2:
-                raise ConfigError(f"params: {k}: expected [min, max], got {v}")
-            lo, hi = (_number(x, f"params: {k}") for x in v)
-            if not lo < hi:
-                raise ConfigError(f"params: {k}: min must be < max, got {v}")
-            params[k] = (lo, hi)
-        else:
-            params[k] = _number(v, f"params: {k}")
-    if not any(isinstance(v, tuple) for v in params.values()):
+    params = {k: _param(k, v) for k, v in raw.items()}
+    if not any(map(is_prior, params.values())):
         raise ConfigError("params: nothing to be sampled; give at least one "
                           "[min, max]")
     return params
 
 
-def _check_model_accepts(model, params, datasets):
+def _param(name, v):
+    """(min, max), Gaussian or fixed value of one parameter."""
+    where = f"params: {name}"
+    if name == "nu_masses":
+        if v not in MASS_CONFIGS:
+            raise ConfigError(f"{where}: expected {', '.join(MASS_CONFIGS)}; "
+                              f"got {v!r}{_suggest(v, MASS_CONFIGS)}")
+        return v
+    if isinstance(v, dict):
+        _check_keys(v, _GAUSSIAN, f"{where}: ")
+        for key in ("mean", "sigma"):
+            if key not in v:
+                raise ConfigError(f"{where}: '{key}' is missing. A Gaussian prior "
+                                  "is {mean: ..., sigma: ...}, with optional "
+                                  "min and max")
+        try:
+            return Gaussian(**{k: _number(x, f"{where}: {k}") for k, x in v.items()})
+        except ConfigError:
+            raise
+        except ValueError as exc:
+            raise ConfigError(f"{where}: {exc}") from None
+    if isinstance(v, list):
+        if len(v) != 2:
+            raise ConfigError(f"{where}: expected [min, max], got {v}")
+        lo, hi = (_number(x, where) for x in v)
+        if not lo < hi:
+            raise ConfigError(f"{where}: min must be < max, got {v}")
+        return lo, hi
+    return _number(v, where)
+
+
+def _check_model_accepts(name, model, params, datasets):
     """
-    Evaluate H(z), and the sound horizon if it is used, at the prior corners,
-    to stop now and not hours later.
+    Evaluate H(z), and the sound horizon if it is used, at the limits of the
+    priors, to stop now and not hours later.
     """
-    for i in (0, 1):
-        p = {k: v[i] if isinstance(v, tuple) else v for k, v in params.items()}
+    ranges = {k: extremes(v) if is_prior(v) else (v, v) for k, v in params.items()}
+
+    lowest, needed = ranges["sum_m"][0], minimum_sum(params["nu_masses"])
+    if lowest < needed:
+        advice = f" Add min: {math.ceil(needed * 1e4) / 1e4:g}." if isinstance(
+            params["sum_m"], Gaussian) else ""
+        raise ConfigError(f"params: sum_m can be {lowest:.4g} eV, but nu_masses: "
+                          f"{params['nu_masses']} needs at least {needed:.4f} eV."
+                          + advice)
+
+    for i, end in enumerate(("lower", "upper")):
+        p = {k: v[i] for k, v in ranges.items()}
         try:
             with np.errstate(all="ignore"):
                 model.H_model(np.array([0.0, 1.0]), p)
@@ -292,9 +330,23 @@ def _check_model_accepts(model, params, datasets):
                                      p["Omega_cdm"] + p["Omega_b"], p["Omega_b"],
                                      Neff=p["Neff"]).rd_sound_horizon()
         except Exception as exc:
-            raise ConfigError(f"params: the model fails at the "
-                              f"{('lower', 'upper')[i]} prior limits: "
+            raise ConfigError(f"params: the model fails at the {end} prior limits: "
                               f"{type(exc).__name__}: {exc}") from None
+
+    # The distances are curved by the engine; H(z) must be curved by the model
+    if params["Omega_k"] != 0.0:
+        for t in (0.5, 0.25, 0.75, 0.0, 1.0):
+            p = {k: v[0] if isinstance(v[0], str) else (1 - t) * v[0] + t * v[1]
+                 for k, v in ranges.items()}
+            with np.errstate(all="ignore"):
+                H = [np.asarray(model.H_model(np.array([1.0]), {**p, "Omega_k": k}))
+                     for k in (0.0, 0.01)]
+            if np.all(np.isfinite(H)):
+                if np.array_equal(*H):
+                    raise ConfigError(f"params: H_model of {name} ignores Omega_k. "
+                                      "Use Omega_k: 0.0, or add curvature to the "
+                                      "model as in theory_models/LCDM.py")
+                break
 
 
 def _number(x, where):
@@ -320,6 +372,12 @@ def _check_keys(raw, allowed, where):
 def _suggest(word, options):
     close = difflib.get_close_matches(str(word), list(options))
     return f" (did you mean {' or '.join(close)}?)" if close else ""
+
+
+def _to_yaml(v):
+    if isinstance(v, Gaussian):
+        return {k: getattr(v, k) for k in _GAUSSIAN if math.isfinite(getattr(v, k))}
+    return list(v) if isinstance(v, tuple) else v
 
 
 def _format(v):

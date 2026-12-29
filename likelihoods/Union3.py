@@ -86,7 +86,7 @@ class Union3Likelihood:
     def calculate_mu_theory(self, cosmo, Mcal):
 
         const = 43.15861
-        dL = (1.0 + self.zhel) * cosmo.comoving_distance(self.zcmb)
+        dL = (1.0 + self.zhel) * cosmo.DM(self.zcmb)
         return Mcal + const + 5.0 * np.log10(dL)
     
     def loglkl(self, cosmo, Mcal):

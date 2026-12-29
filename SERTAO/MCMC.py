@@ -26,6 +26,8 @@ from datetime import datetime
 
 from dynesty.utils import merge_runs
 
+from SERTAO.priors import Gaussian, Prior, limits
+
 
 # ================================================================
 # Stdout suppression
@@ -232,6 +234,7 @@ _LATEX = {
     "Omega_m":    r"\Omega_m",
     "Omega_cdm":  r"\Omega_{\rm cdm}",
     "Omega_b":    r"\Omega_b",
+    "Omega_k":    r"\Omega_k",
     "M_B":        r"M_B",
     "Mcal":       r"M_{\rm cal}",
     "sigma8":     r"\sigma_8",
@@ -256,9 +259,9 @@ def save_getdist(samples, weights, loglikes, priors, derived=None,
     Points without a solution (derived = nan), which have zero weight, are left
     out.
 
-    `loglikes` is +ln L; GetDist expects the opposite sign. The prior limits
-    {param: (min, max)} go to the .ranges file, which GetDist uses to correct
-    the densities at the prior edges.
+    `loglikes` is +ln L; GetDist expects the opposite sign. The limits of the
+    priors go to the .ranges file ("N" = no limit), which GetDist uses to
+    correct the densities at the prior edges.
     """
     os.makedirs(output_dir, exist_ok=True)
     base = os.path.join(output_dir, f"{root_name}_{chain_id}")
@@ -272,25 +275,10 @@ def save_getdist(samples, weights, loglikes, priors, derived=None,
             for p in derived:
                 f.write(f"{p}*\t{_LATEX.get(p, p)}\n")
         with open(os.path.join(output_dir, f"{root_name}.ranges"), "w") as f:
-            for p, (lo, hi) in priors.items():
-                f.write(f"{p}\t{float(lo)} {float(hi)}\n")
+            for p, prior in priors.items():
+                lo, hi = (float(x) if np.isfinite(x) else "N" for x in limits(prior))
+                f.write(f"{p}\t{lo} {hi}\n")
     return base
-
-
-# ================================================================
-# Uniform prior transform
-# ================================================================
-
-class UniformPrior:
-    """Maps [0,1]^n to physical prior ranges."""
-
-    def __init__(self, priors: dict):
-        self.names = list(priors.keys())
-        self.mins  = np.array([priors[p][0] for p in self.names], dtype=np.float64)
-        self.maxs  = np.array([priors[p][1] for p in self.names], dtype=np.float64)
-
-    def __call__(self, u: np.ndarray) -> np.ndarray:
-        return self.mins + u * (self.maxs - self.mins)
 
 
 # ================================================================
@@ -318,16 +306,11 @@ def _new_sampler(likelihood, prior, nlive, method, pool=None, workers=1):
         **METHODS[method],
     )
     sampler.sertao = {                           # saved with the checkpoint
-        "priors":   _ranges(prior),
+        "priors":   prior.signature(),
         "datasets": list(likelihood._engine.datasets),
         "method":   method,
     }
     return sampler
-
-
-def _ranges(prior):
-    return [(n, float(a), float(b))
-            for n, a, b in zip(prior.names, prior.mins, prior.maxs)]
 
 
 class CheckpointMismatch(RuntimeError):
@@ -345,8 +328,8 @@ def _checkpoint_differences(sampler, likelihood, prior, nlive, dlogz, method):
     old = getattr(sampler, "sertao", None)
     if old is None:
         return ["it was created by an earlier version of SERTAO"]
-    if old["priors"] != _ranges(prior):          # points are not comparable
-        return [f"priors: {old['priors']} -> {_ranges(prior)}"]
+    if old["priors"] != prior.signature():       # points are not comparable
+        return [f"priors: {old['priors']} -> {prior.signature()}"]
 
     diffs = []
     new = likelihood._engine.datasets
@@ -424,7 +407,7 @@ def run_mcmc(
     ----------
     engine         : LikelihoodEngine
     H_model        : callable  H(z, p) in km/s/Mpc
-    priors         : dict  {param: (min, max)}
+    priors         : dict  {param: (min, max) or SERTAO.priors.Gaussian}
     analysis_name  : str
     datasets       : list[str], optional
     nlive          : int   live points  (>=500 for publication)
@@ -470,7 +453,7 @@ def run_mcmc(
     real_stdout = sys.stdout
 
     # ── Setup ─────────────────────────────────────────────────────
-    prior_transform = UniformPrior(priors)
+    prior_transform = Prior(priors)
     param_names     = prior_transform.names
     ndim            = len(param_names)
 
@@ -537,6 +520,9 @@ def run_mcmc(
         print(sep)
         print(f"  Analysis   : {analysis_name}")
         print(f"  Parameters : {', '.join(param_names)}")
+        for name, prior in priors.items():
+            if isinstance(prior, Gaussian):
+                print(f"               {name}: Gaussian prior, {prior}")
         if datasets:
             print(f"  Datasets   : {', '.join(datasets)}")
         print(f"  Method     : Nested Sampling (dynesty, {method})")

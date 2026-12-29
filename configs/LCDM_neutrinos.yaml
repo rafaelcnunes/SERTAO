@@ -1,5 +1,4 @@
-# Flat LCDM with free neutrino mass. The mass ordering is NU_CONFIG in
-# theory_models/LCDM_neutrinos.py. For a free N_eff use  Neff: [1, 5].
+# LCDM with free neutrino mass. For a free N_eff use  Neff: [1, 5].
 # Format of this file: see configs/LCDM.yaml.
 #
 # CMB θ* was compressed with sum_m = 0.06 eV: do not quote bounds on sum_m
@@ -14,9 +13,12 @@ params:
   H0:         [40, 90]
   Omega_cdm:  [0.10, 0.50]
   Omega_b:    [0.02, 0.06]
+  Omega_k:    0.0          # flat
 
-  # neutrinos (sum_m in eV)
+  # neutrinos (sum_m in eV). nu_masses: single (one massive), degenerate (three
+  # equal), normal (sum_m > 0.059) or inverted (sum_m > 0.099)
   sum_m:      [0.06, 0.60]
+  nu_masses:  degenerate
   Neff:       3.044
 
 sampler: {nlive: 300, dlogz: 0.1}

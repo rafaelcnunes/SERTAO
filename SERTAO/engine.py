@@ -28,9 +28,11 @@ PLANCK_DEFAULTS = {
     "H0":        67.36,
     "Omega_b":   0.04930,
     "Omega_cdm": 0.26442,
+    "Omega_k":   0.0,
     "sigma8":    0.8101,
     "Neff":      3.044,
     "sum_m":     0.06,      # eV
+    "nu_masses": "single",
     "M_B":       None,
     "Mcal":      None,
 }
@@ -109,7 +111,8 @@ class LikelihoodEngine:
     "FS_DESI"        DESI DR1 Full Shape + BAO — ShapeFit (6 tracers, 24 params)
                      Cannot be combined with BAO_DESI_DR1 or BAO_DESI_DR2.
                      Requires: sigma8 in priors; HDF5 files in data/FS_DESI_DR1/
-    "Pantheon+"      SNe Ia Pantheon+ (1701 SNe). Requires: M_B in priors.
+    "Pantheon+"      SNe Ia Pantheon+ (1580 light curves, z > 0.01, without the
+                     SH0ES calibrators). Requires: M_B in priors.
     "Pantheon+SHOES" Pantheon+ with SH0ES anchor. Requires: M_B in priors.
     "Union3"         SNe Ia Union 3.0. Requires: Mcal in priors.
 
@@ -241,6 +244,7 @@ class LikelihoodEngine:
             sigma8_0=p.get("sigma8", self._fixed["sigma8"]),
             Neff=p.get("Neff", self._fixed.get("Neff", 3.044)),
             omega_nu=p["sum_m"] / 93.14,
+            Omega_k=p["Omega_k"],
         )
 
     def _early_omega_m_guard(self, theta):
@@ -325,7 +329,7 @@ class LikelihoodEngine:
         Parameters
         ----------
         theta     : array-like
-        priors    : dict  {param_name: (min, max)}
+        priors    : dict  whose keys name the elements of theta
         H_model   : callable  H_model(z, p) -> H(z) in km/s/Mpc
         pre_check : callable, optional  pre_check(p) -> bool
         debug     : bool

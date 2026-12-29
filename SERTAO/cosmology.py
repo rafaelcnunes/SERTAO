@@ -52,6 +52,7 @@ class GenericCosmology:
         sigma8_0=0.8,
         Neff=3.044,
         omega_nu=0.0,
+        Omega_k=0.0,
     ):
         if not callable(H_of_z):
             raise TypeError("H_of_z must be a callable H(z) in km/s/Mpc.")
@@ -61,6 +62,7 @@ class GenericCosmology:
         self.h       = H0 / 100.0
 
         self.Omega_m = Omega_m
+        self.Omega_k = Omega_k      # geometry only: H_of_z must include it
 
         self.Omega_b = Omega_b if Omega_b is not None else _OMEGA_B_PLANCK
 
@@ -133,7 +135,7 @@ class GenericCosmology:
                 (a + t * (2.0*p + 3.0*t * q)) / step)
 
     def comoving_distance(self, z):
-        """Line-of-sight comoving distance in Mpc."""
+        """Line-of-sight comoving distance in Mpc, for any curvature."""
         x   = np.log1p(np.atleast_1d(np.asarray(z, dtype=float)))
         Dc  = self._interpolate(x)[0]
         far = x > np.log1p(self.Z_GRID)
@@ -141,17 +143,34 @@ class GenericCosmology:
             Dc[far] = self._distance_above_grid(x[far])
         return float(Dc[0]) if Dc.size == 1 else Dc
 
-    def DL(self, z):
-        z  = np.atleast_1d(np.asarray(z, dtype=float))
+    def DM(self, z):
+        """
+        Transverse comoving distance in Mpc, with x = sqrt(|Omega_k|) H0 D_C / c:
+
+            D_M = D_C sinh(x)/x  (Omega_k > 0),   D_C sin(x)/x  (Omega_k < 0)
+
+        nan beyond the antipode of a closed universe (x >= pi).
+        """
         Dc = self.comoving_distance(z)
-        DL = (1.0 + z) * Dc
-        return float(DL[0]) if DL.size == 1 else DL
+        if self.Omega_k == 0.0:
+            return Dc
+        x = np.sqrt(abs(self.Omega_k)) * self.H0 / self.c * np.asarray(Dc)
+        if self.Omega_k > 0.0:
+            ratio = np.sinh(x) / np.where(x > 0.0, x, 1.0)
+        else:
+            ratio = np.where(x < np.pi, np.sin(x), np.nan) / np.where(x > 0.0, x, 1.0)
+        DM = Dc * np.where(x > 0.0, ratio, 1.0)
+        return float(DM) if np.ndim(Dc) == 0 else DM
+
+    def DL(self, z):
+        """Luminosity distance in Mpc."""
+        DL = (1.0 + np.asarray(z, dtype=float)) * self.DM(z)
+        return float(DL.item()) if np.size(DL) == 1 else DL
 
     def DA(self, z):
-        z  = np.atleast_1d(np.asarray(z, dtype=float))
-        Dc = self.comoving_distance(z)
-        DA = Dc / (1.0 + z)
-        return float(DA[0]) if DA.size == 1 else DA
+        """Angular diameter distance in Mpc."""
+        DA = self.DM(z) / (1.0 + np.asarray(z, dtype=float))
+        return float(DA.item()) if np.size(DA) == 1 else DA
 
     def distance_modulus(self, z):
         return 5.0 * np.log10(self.DL(z)) + 25.0
@@ -159,10 +178,6 @@ class GenericCosmology:
     # ======================================================
     # BAO distances
     # ======================================================
-
-    def DM(self, z):
-        """Comoving angular diameter distance (= comoving distance, flat)."""
-        return self.comoving_distance(z)
 
     def DH(self, z):
         """Hubble distance  c / H(z)."""

@@ -1,5 +1,5 @@
 """
-Flat w0waCDM: LCDM with a dynamical dark energy equation of state
+w0waCDM: LCDM with a dynamical dark energy equation of state
 following the Chevallier–Polarski–Linder (CPL) parametrisation.
 
 Usage via run.py
@@ -29,7 +29,7 @@ PRIORS = {
 
 def H_model(z, p):
     """
-    Hubble rate for flat w0waCDM (CPL)
+    Hubble rate for w0waCDM (CPL)
     Limits:
         z → 0 :  f_DE → 1                      (by construction)
         wa = 0 :  f_DE → (1+z)^{3(1+w0)}       (wCDM)
@@ -42,8 +42,9 @@ def H_model(z, p):
     w0      = p['w0']
     wa      = p['wa']
 
-    # Flat universe: Omega_DE absorbs the remainder at z=0
-    Omega_DE0 = 1.0 - Omega_m - light0
+    # Omega_DE closes the budget, so that H(0) = H0
+    Omega_k   = p.get('Omega_k', 0.0)
+    Omega_DE0 = 1.0 - Omega_m - Omega_k - light0
 
     # Guard: unphysical energy budget
     if Omega_DE0 <= 0.0:
@@ -58,6 +59,7 @@ def H_model(z, p):
 
     H2 = (
         Omega_m     * (1.0 + z)**3
+        + Omega_k   * (1.0 + z)**2
         + light
         + Omega_DE0 * f_DE
     )

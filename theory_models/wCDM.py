@@ -1,5 +1,5 @@
 """
-Flat wCDM: LCDM with a constant dark energy equation of state w ≠ -1.
+wCDM: LCDM with a constant dark energy equation of state w ≠ -1.
 Usage via run.py
 ----------------
     python run.py --model wCDM
@@ -26,9 +26,9 @@ PRIORS = {
 
 def H_model(z, p):
     """
-    Hubble rate for flat wCDM + photons + neutrinos.
+    Hubble rate for wCDM + photons + neutrinos.
 
-    H²(z) = H0² [Ω_m(1+z)³ + Ω_γ(1+z)⁴ + Ω_ν(z) + Ω_DE0·(1+z)^{3(1+w0)}]
+    H²(z) = H0² [Ω_m(1+z)³ + Ω_k(1+z)² + Ω_γ(1+z)⁴ + Ω_ν(z) + Ω_DE0·(1+z)^{3(1+w0)}]
 
     The DE density factor (1+z)^{3(1+w0)} is exact for constant w.
     No numerical integration needed.
@@ -38,8 +38,9 @@ def H_model(z, p):
     light, light0 = light_species(z, p)      # photons + neutrinos
     w0      = p['w0']
 
-    # Flat universe: Omega_DE absorbs the remainder at z=0
-    Omega_DE0 = 1.0 - Omega_m - light0
+    # Omega_DE closes the budget, so that H(0) = H0
+    Omega_k   = p.get('Omega_k', 0.0)
+    Omega_DE0 = 1.0 - Omega_m - Omega_k - light0
 
     # Guard: unphysical energy budget
     if Omega_DE0 <= 0.0:
@@ -51,6 +52,7 @@ def H_model(z, p):
 
     H2 = (
         Omega_m   * (1.0 + z)**3
+        + Omega_k * (1.0 + z)**2
         + light
         + Omega_DE0 * f_DE
     )
