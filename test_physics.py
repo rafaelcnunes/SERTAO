@@ -940,12 +940,35 @@ def test_desi_dr2_w0wa_posterior_matches_published():
     assert abs(r["wa"][2] + 1.34) < 0.1 * 0.95, r
 
 
+def test_pantheon_selection():
+    """
+    Pantheon+ is every light curve with z > 0.01, as in arXiv:2202.04077, DESI
+    and Cobaya. The 10 SH0ES calibrators among them have the distance of the
+    model; only Pantheon+SHOES uses the Cepheids.
+    """
+    from likelihoods.PP import PantheonPlusLikelihood
+    from likelihoods.PP_SHOES import PantheonPlusSHOESLikelihood
+    from theory_models import LCDM
+    c = _curved(LCDM, dict(H0=70.0, Omega_cdm=0.25, Omega_b=0.05), 0.0)
+    pp, shoes = PantheonPlusLikelihood(DATA), PantheonPlusSHOESLikelihood(DATA)
+    assert (pp.n_sne, shoes.n_sne) == (1590, 1657), (pp.n_sne, shoes.n_sne)
+    assert pp.zHD.min() > 0.01 and not pp.is_calibrator.any()
+    model = 5 * np.log10((1 + pp.zHEL) * c.DM(pp.zHD)) + 25
+    assert np.allclose(pp.calculate_mu_theory(c), model, rtol=1e-12)
+    cal = shoes.is_calibrator
+    assert cal.sum() == 77
+    assert np.array_equal(shoes.calculate_mu_theory(c)[cal], shoes.cepheid_distance[cal])
+    for lik in (pp, shoes):                      # the fast evaluation is still exact
+        assert abs(lik.loglkl(c, -19.3)[1] - lik.loglkl_full(c, -19.3)[1]) < 0.005
+
+
 def test_likelihoods_match_cobaya():
     """
     chi2 of Cobaya 3.6.2 + CLASS 3.4.1 (validation/compare_cobaya.py), with
     the absolute magnitude at its best value. Union3 and BAO have the same
     normalisation; DES_Dovekie differs by a constant.
     """
+    from likelihoods.PP import PantheonPlusLikelihood
     from SERTAO.engine import LikelihoodEngine
     from theory_models import w0waCDM
     #  H0, omega_cdm, omega_b, Omega_k, w0, wa  ->  BAO DR2, Union3, Dovekie, Pantheon+
@@ -959,10 +982,7 @@ def test_likelihoods_match_cobaya():
         ((69.0, 0.122, 0.0222, -0.05, -0.9, -0.3), (15.7596, 27.2426, 1633.1711, 1404.6689)))
     bao, u3, dov = (LikelihoodEngine([d], DATA, compress_sne=False)
                     for d in ("BAO_DESI_DR2", "Union3", "DES_Dovekie"))
-    t, C = _pantheon()
-    use  = (t["zHD"] > 0.01).to_numpy()          # the selection of Cobaya: 1590
-    W    = np.linalg.inv(np.linalg.cholesky(C[np.ix_(use, use)]))
-    t    = t[use]
+    pp = PantheonPlusLikelihood(DATA)
 
     def best(residual):                          # minimum over an offset
         one = residual[1] @ residual[1]
@@ -979,15 +999,14 @@ def test_likelihoods_match_cobaya():
                best(np.linalg.solve(L.cov_cholesky, np.column_stack(
                    [L.mu_obs - L.calculate_mu_theory(c, 0.0), np.ones(L.n_sne)])).T),
                -2 * dov.log_likelihood(th, pr, H),
-               best((W @ np.column_stack([
-                   t["m_b_corr"] - 5 * np.log10((1 + t["zHEL"]) * c.DM(t["zHD"].to_numpy())),
-                   np.ones(len(t))])).T)]
+               best(pp._whiten(np.column_stack(
+                   [pp.get_residuals(c, 0.0), np.ones(pp.n_sne)])).T)]
         rows.append(np.subtract(got, ref))
     d = np.array(rows)
     assert np.all(np.abs(d[:, 0]) < 0.04), d[:, 0]
     assert np.all(np.abs(d[:, 1]) < 2e-3), d[:, 1]
     assert np.all(np.abs(d[:, 2] - d[:, 2].mean()) < 5e-3), d[:, 2]
-    assert np.all(np.abs(d[:, 3]) < 0.02), d[:, 3]
+    assert np.all(np.abs(d[:, 3]) < 5e-3), d[:, 3]
 
 
 # ================================================================

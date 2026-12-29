@@ -111,8 +111,8 @@ class LikelihoodEngine:
     "FS_DESI"        DESI DR1 Full Shape + BAO — ShapeFit (6 tracers, 24 params)
                      Cannot be combined with BAO_DESI_DR1 or BAO_DESI_DR2.
                      Requires: sigma8 in priors; HDF5 files in data/FS_DESI_DR1/
-    "Pantheon+"      SNe Ia Pantheon+ (1580 light curves, z > 0.01, without the
-                     SH0ES calibrators). Requires: M_B in priors.
+    "Pantheon+"      SNe Ia Pantheon+ (1590 light curves, z > 0.01).
+                     Requires: M_B in priors.
     "Pantheon+SHOES" Pantheon+ with SH0ES anchor. Requires: M_B in priors.
     "Union3"         SNe Ia Union 3.0. Requires: Mcal in priors.
 

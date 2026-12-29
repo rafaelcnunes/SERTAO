@@ -10,10 +10,6 @@ fixed cosmologies, with and without curvature.
 The distances, r_d and the likelihood codes are independent; the data files
 are the public ones in both. The absolute magnitude of the supernovae is at
 its best value in both codes.
-
-Pantheon+ varies by about 1 because Cobaya uses 1590 light curves and SERTAO
-1580: it leaves out 10 SH0ES calibrators with z > 0.01. With the same light
-curves the variation is below 0.02.
 """
 
 import argparse

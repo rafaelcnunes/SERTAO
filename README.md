@@ -309,7 +309,7 @@ Expected output:
 
 ```bash
 python validation/desi_dr2.py                  # Table V of arXiv:2503.14738, ~10 min
-python validation/w0wa_grid.py                 # w0waCDM with BAO on a grid, ~15 s
+python validation/w0wa_grid.py                 # w0waCDM on a grid, ~15 s
 python validation/compare_cobaya.py PACKAGES   # needs cobaya and classy
 ```
 

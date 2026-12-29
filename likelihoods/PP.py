@@ -14,9 +14,10 @@ from likelihoods.compressed_sne import CompressedSNe
 
 class PantheonPlusLikelihood:
     """
-    Pantheon+ supernovae in the Hubble flow, without the SH0ES calibrators.
+    Pantheon+ supernovae: the 1590 light curves with z > 0.01.
 
-    M_B is a free parameter, degenerate with H0.
+    M_B is a free parameter, degenerate with H0. Ten of the light curves are
+    also SH0ES calibrators; here their distance is the one of the model.
 
     Parameters
     ----------
@@ -27,14 +28,13 @@ class PantheonPlusLikelihood:
                   the full covariance
     """
 
-    # The calibrators have the Cepheid distance instead of the model's
+    # True: also keep the 77 calibrators at any redshift, with their Cepheid distance
     CALIBRATORS = False
 
     def __init__(self, data_dir='.', use_sys_cov=True, z_min=0.01, compress=True):
         table = pd.read_csv(os.path.join(data_dir, 'Pantheon+SH0ES.dat'), sep=r'\s+')
-        calibrator = table['IS_CALIBRATOR'].to_numpy(bool)
-        flow = (table['zHD'].to_numpy(float) > z_min) & ~calibrator
-        mask = flow | calibrator if self.CALIBRATORS else flow
+        calibrator = table['IS_CALIBRATOR'].to_numpy(bool) & self.CALIBRATORS
+        mask       = (table['zHD'].to_numpy(float) > z_min) | calibrator
 
         table = table[mask]
         self.zHD              = table['zHD'].to_numpy(float)
