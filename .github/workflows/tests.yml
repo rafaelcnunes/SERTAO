@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04      # the last one with Python 3.9
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -19,8 +19,8 @@ jobs:
         python: ["3.9", "3.13"]
         suite: [test_likelihoods, test_physics, test_config, test_resume]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
