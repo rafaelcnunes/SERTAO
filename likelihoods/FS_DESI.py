@@ -1,6 +1,7 @@
 # ============================================================
 # DESI DR1 Full Shape + reconstructed BAO — ShapeFit likelihood
-# Reference: arXiv:2411.12022, arXiv:2404.07283, arXiv:2602.18761
+# Reference: arXiv:2411.12022, arXiv:2106.07641, arXiv:2404.07283,
+#            arXiv:2602.18761
 # ============================================================
 #
 # Compressed data vector: (qiso, qap, df, dm) per tracer
@@ -19,13 +20,17 @@
 #            = [DH_fid(z) * DM_fid(z)] / [DH(z) * DM(z)]
 #            (rd cancels — qap is independent of rd)
 #
-#   df(z)    = (f*sigma8)(z) / (f*sigma8)_fid(z)
+#   df(z)    = [f sqrt(A_p)](z) / [f sqrt(A_p)]_fid(z)
+#            A_p = P_nw(k_p/s) / s^3 : no-wiggle amplitude at the pivot
 #
-#   dm(z)    = m(z) - m_fid(z)
-#            where m = d ln[T_nw(k)]^2 / d ln k |_{k = k_p/s}
-#            T_nw = no-wiggle (de-wiggled) transfer function
-#            k_p ~ pi/rd ~ 0.03 h/Mpc   (pivot scale)
-#            s   = rd_fid / rd           (dilation factor)
+#   dm       = m - m_fid
+#            m = d ln T_nw^2 / d ln k at k_p/s (model) or k_p (fiducial)
+#            T_nw = no-wiggle transfer function (Eisenstein & Hu 1998)
+#            k_p  = 0.03 h_fid/Mpc                (pivot scale)
+#            s    = rd / rd_fid                   (template dilation)
+#
+# df and dm follow arXiv:2106.07641 (eqs. 3.11, 3.14) and desilike, the code
+# that produced the data. n_s is fixed to its fiducial value (dn = 0).
 #
 # Fiducial cosmology (DESI DR1 flat LCDM)
 # -----------------------------------------
@@ -54,9 +59,15 @@ class FSDESILikelihood:
     _OB_FID    = 0.04930
     _S8_FID    = 0.8111     # sigma8 at z=0
 
-    # ShapeFit slope parameters (arXiv:2404.07283 eq. 3.19)
-    _A_SF      = 0.6        # amplitude parameter
-    _KP_H_MPC  = 0.03       # pivot scale [h/Mpc]
+    _NS_FID    = 0.9649     # primordial tilt, not varied by ShapeFit
+
+    # ShapeFit pivot: 0.03 h_fid/Mpc, in 1/Mpc
+    _KP        = 0.03 * _H0_FID / 100.0
+
+    # Gauss-Legendre nodes in ln k [1/Mpc] for the sigma8 integral
+    _LNK, _WK  = np.polynomial.legendre.leggauss(96)
+    _LNK       = np.log(1e-4) + 0.5 * (_LNK + 1.0) * np.log(1e5)
+    _WK        = 0.5 * np.log(1e5) * _WK
 
     # HDF5 file names. %2Bbao-recon: the vector is ShapeFit + reconstructed
     # BAO, so it must not be combined with BAO_DESI_DR1/DR2.
@@ -139,114 +150,59 @@ class FSDESILikelihood:
         self._DM_fid  = cosmo.DM(self.z_eff)
         self._DH_fid  = cosmo.DH(self.z_eff)
         self._DV_fid  = cosmo.DV(self.z_eff)
-        self._fs8_fid = cosmo.fsigma8(self.z_eff)
-        self._m_fid   = np.array([
-            self._dm_EH(z, cosmo.omega_m, cosmo.omega_b, s=1.0)
-            for z in self.z_eff
-        ])
+        self._m_fid, amp = self._shape(cosmo, s=1.0)
+        self._f_amp_fid  = cosmo.fsigma8(self.z_eff) * amp
 
-    # ── Eisenstein-Hu no-wiggle transfer function slope ──────────
+    # ── Shape of the no-wiggle spectrum ───────────────────────────
 
     @staticmethod
-    def _T_EH_nw(k, om_h2, ob_h2):
+    def _T_nw(k, om_h2, ob_h2):
         """
-        Eisenstein & Hu (1998) no-wiggle (de-wiggled) transfer function.
-        k in h/Mpc, om_h2 = Omega_m h^2, ob_h2 = Omega_b h^2.
-        Returns T_nw(k) [dimensionless].
+        No-wiggle transfer function, Eisenstein & Hu (1998), eqs. 26 and 28-31.
+        k in 1/Mpc, om_h2 = Omega_m h^2, ob_h2 = Omega_b h^2.
         """
-        ombom  = ob_h2 / om_h2
-        T_cmb  = 2.7255 / 2.7
-        z_eq   = 2.5e4 * om_h2 * T_cmb**(-4)
-        k_eq   = 7.46e-2 * om_h2 * T_cmb**(-2)           # h/Mpc
-        b1     = 0.313 * om_h2**(-0.419) * (1 + 0.607*om_h2**0.674)
-        b2     = 0.238 * om_h2**0.223
-        z_d    = 1291 * om_h2**0.251 / (1 + 0.659*om_h2**0.828) * \
-                 (1 + b1 * ob_h2**b2)
-        R_d    = 31.5e3 * ob_h2 * T_cmb**(-4) * (1000.0/z_d)
-        k_silk = 1.6 * ob_h2**0.52 * om_h2**0.01 * \
-                 ((1 + (11.25 * ob_h2 / om_h2 * T_cmb**(-2))**0.84))**(-1/4)  # h/Mpc
+        fb    = ob_h2 / om_h2
+        sound = 44.5 * np.log(9.83 / om_h2) / np.sqrt(1.0 + 10.0 * ob_h2**0.75)  # Mpc
+        alpha = 1.0 - 0.328*np.log(431.0*om_h2)*fb + 0.38*np.log(22.3*om_h2)*fb**2
+        gamma = om_h2 * (alpha + (1.0 - alpha) / (1.0 + (0.43*k*sound)**4))
+        q     = k * (2.7255 / 2.7)**2 / gamma
+        L0    = np.log(2.0*np.e + 1.8*q)
+        return L0 / (L0 + (14.2 + 731.0/(1.0 + 62.5*q)) * q**2)
 
-        alpha_gamma = 1.0 - 0.328*np.log(431*om_h2)*ombom + \
-                      0.38*np.log(22.3*om_h2)*ombom**2
-        gamma_eff   = om_h2 * (alpha_gamma + (1-alpha_gamma) /
-                                (1 + (0.43*k/k_silk)**4))
-        q           = k * T_cmb**2 / gamma_eff
-        L0          = np.log(2*np.e + 1.8*q)
-        C0          = 14.2 + 731.0/(1 + 62.5*q)
-        return L0 / (L0 + C0*q**2)
-
-    def _dm_EH(self, z, om_h2, ob_h2, s):
+    def _shape(self, cosmo, s):
         """
-        Compute the shape parameter slope m for a given cosmology.
-
-        From arXiv:2404.07283, m is defined as the logarithmic slope of
-        the no-wiggle power spectrum ratio evaluated at the pivot k_p:
-
-            m = d/d(ln k) [ T_nw(k)^2 / (s^3 T_nw_fid(k)^2) ] |_{k_p}
-
-        Expanding the logarithmic derivative:
-            = d ln T_nw^2/d ln k |_{k_p}  -  d ln T_nw_fid^2/d ln k |_{k_p}
-
-        Both model and fiducial are evaluated at the SAME fixed k_p
-        (the s^3 term cancels because s does not depend on k, and the
-        T_nw_fid term is handled by subtracting self._m_fid in
-        get_theory_vector).
-
-        Note: k_p is NOT dilated by 1/s here. The dilation affects
-        the BAO position (encoded in qiso, qap), not the slope pivot.
-        Evaluating at k_p/s instead of k_p would introduce a ~0.2σ
-        systematic bias in dm.
-
-        The argument s is retained for API compatibility but is unused.
+        Slope m = dlnT_nw^2/dlnk and amplitude sqrt(A_p)/sigma8 at k_p/s,
+        with A_p = P_nw(k_p/s)/s^3 and s = rd/rd_fid.
         """
-        k_eval = self._KP_H_MPC        # fixed pivot 
-        dk     = 0.005 * k_eval       
+        wm, wb = cosmo.omega_m, cosmo.omega_b
+        P = lambda k: k**self._NS_FID * self._T_nw(k, wm, wb)**2
 
-        T_p = self._T_EH_nw(k_eval + dk, om_h2, ob_h2)
-        T_m = self._T_EH_nw(k_eval - dk, om_h2, ob_h2)
-        T_c = self._T_EH_nw(k_eval,      om_h2, ob_h2)
+        kp, dk = self._KP / s, 0.01
+        lo, mid, hi = P(kp * np.exp(np.array([-dk, 0.0, dk])))
+        m = np.log(hi / lo) / (2.0 * dk) - self._NS_FID
 
-        # m = d ln T^2 / d ln k = 2 * (k/T) * dT/dk
-        dTdk = (T_p - T_m) / (2 * dk)
-        return 2.0 * k_eval * dTdk / T_c
+        k = np.exp(self._LNK)
+        x = 8.0 * k / cosmo.h                            # R = 8 Mpc/h
+        W = 3.0 * (np.sin(x) - x*np.cos(x)) / x**3
+        sigma8 = np.sqrt(self._WK @ (k**3 * P(k) * W**2) / (2.0 * np.pi**2))
+        return m, np.sqrt(mid / s**3) / sigma8
 
     # ── Theory prediction ─────────────────────────────────────────
 
     def get_theory_vector(self, cosmo):
-        """
-        Compute the ShapeFit theory vector
-        """
-        rd   = cosmo.rd_sound_horizon()   
-        s    = self._RD_FID / rd          
-        om_h2 = cosmo.omega_m             # Omega_m * h^2
-        ob_h2 = cosmo.omega_b             # Omega_b * h^2
+        """ShapeFit theory vector: (qiso, qap, df, dm) for each tracer."""
+        s  = cosmo.rd_sound_horizon() / self._RD_FID
+        DM = cosmo.DM(self.z_eff)
+        DH = cosmo.DH(self.z_eff)
+        DV = (DM**2 * self.z_eff * DH)**(1/3)
+        m, amp = self._shape(cosmo, s)
 
-        theory = np.empty(self.n_data)
-
-        for i, z in enumerate(self.z_eff):
-            DM  = cosmo.DM(z)
-            DH  = cosmo.DH(z)
-            DV  = (DM**2 * z * DH)**(1/3)
-            fs8 = cosmo.fsigma8(z)
-
-            # qiso: isotropic volume dilation (includes rd ratio)
-            qiso = (DV / self._DV_fid[i]) * s
-
-            # qap: Alcock-Paczynski (rd cancels)
-            qap  = (self._DH_fid[i] * self._DM_fid[i]) / (DH * DM)
-
-            # df: growth rate ratio
-            df   = fs8 / self._fs8_fid[i]
-
-            # dm: shape parameter (slope of no-wiggle Pk at pivot scale)
-            m_model = self._dm_EH(z, om_h2, ob_h2, s)
-            dm       = m_model - self._m_fid[i]
-
-            j = i * self.n_per
-            theory[j], theory[j+1], theory[j+2], theory[j+3] = \
-                qiso, qap, df, dm
-
-        return theory
+        theory = np.empty((self.n_tracer, self.n_per))
+        theory[:, 0] = DV / self._DV_fid / s
+        theory[:, 1] = self._DH_fid * self._DM_fid / (DH * DM)
+        theory[:, 2] = cosmo.fsigma8(self.z_eff) * amp / self._f_amp_fid
+        theory[:, 3] = m - self._m_fid
+        return theory.ravel()
 
     # ── Log-likelihood ────────────────────────────────────────────
 

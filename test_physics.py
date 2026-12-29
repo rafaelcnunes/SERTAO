@@ -397,6 +397,44 @@ def test_shapefit_is_unity_at_its_fiducial():
     assert np.max(np.abs(fs._DV_fid / fs._RD_FID / ref - 1)) < 3e-3
 
 
+def test_shapefit_slope_and_amplitude_match_class():
+    """
+    dm = m - m_fid and df = f sqrt(A_p) / fid, with the model at k_p/s and
+    s = r_d/r_d,fid (arXiv:2106.07641 and desilike, which made the data).
+    Reference: the no-wiggle spectrum of CLASS. De-wiggling methods differ by
+    ~10% in dm, far below the data errors (sigma > 0.05 per tracer).
+    """
+    from likelihoods.FS_DESI import FSDESILikelihood
+    from theory_models import LCDM
+    fs, kp, d = FSDESILikelihood(DATA), 0.03 * 0.6736, 0.05
+
+    def reference(wb, wc, h, rd_fid=None):
+        c = _class(h=h, omega_b=wb, omega_cdm=wc, output="mPk", N_ur=2.0328,
+                   N_ncdm=1, m_ncdm=0.06, numerical_nowiggle="yes",
+                   **{"P_k_max_1/Mpc": 5.0})
+        rd = c.rs_drag(); s = rd / (rd_fid or rd)
+        P = [c.pk_numerical_nw(kp / s * np.exp(x), 0.0) for x in (-d, 0, d)]
+        return rd, np.log(P[2] / P[0]) / (2 * d), np.sqrt(P[1] / s**3) / c.sigma8()
+
+    def theory(wb, wc, h):
+        p = {"H0": 100 * h, "Omega_cdm": wc / h**2, "Omega_b": wb / h**2}
+        c = _cosmo(LCDM, p, sigma8_0=0.8)
+        t = fs.get_theory_vector(c).reshape(6, 4)
+        return t[:, 3], t[:, 2] / c.fsigma8(fs.z_eff)
+
+    fid = (0.02237, 0.12, 0.6736)
+    rd0, m0, a0 = reference(*fid)
+    dm0, r0 = theory(*fid)
+    assert np.max(np.abs(dm0)) < 2e-3
+    for q in ((0.02237, 0.11, 0.6736), (0.02237, 0.13, 0.6736),
+              (0.0215, 0.12, 0.6736), (0.0232, 0.12, 0.6736),
+              (0.0223, 0.118, 0.75), (0.0223, 0.118, 0.60)):
+        _, m, a = reference(*q, rd_fid=rd0)
+        dm, r = theory(*q)
+        assert np.allclose(dm - dm0, m - m0, rtol=0.15, atol=5e-4), (q, dm[0], m - m0)
+        assert np.allclose(r / r0, a / a0, rtol=0.01), (q, r[0] / r0[0], a / a0)
+
+
 # ================================================================
 # 5. DESI BAO DR1 / DR2
 # ================================================================
