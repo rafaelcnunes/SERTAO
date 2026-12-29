@@ -68,7 +68,6 @@ def sertao_chi2(engine, p, nuisance):
     """chi2, at its minimum over the nuisance parameter (a parabola)."""
     def chi2(**extra):
         q = {**p, **extra}
-        engine._param_names = None
         return -2.0 * engine.log_likelihood(list(q.values()), dict.fromkeys(q), H_model)
     if nuisance is None:
         return chi2()

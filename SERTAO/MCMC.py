@@ -383,6 +383,21 @@ def _combined_evidence(results):
 # run_mcmc
 # ================================================================
 
+def mpi_world():
+    """(communicator, rank, size), or (None, 0, 1) if MPI is not available."""
+    try:
+        from mpi4py import MPI
+    except (ImportError, RuntimeError) as exc:   # RuntimeError: no MPI library
+        launched = max(int(os.environ.get(v, 1))
+                       for v in ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE"))
+        if launched > 1:                         # they would write the same files
+            raise RuntimeError("mpirun needs mpi4py and an MPI library: "
+                               f"{exc}") from None
+        return None, 0, 1
+    comm = MPI.COMM_WORLD
+    return comm, comm.Get_rank(), comm.Get_size()
+
+
 def run_mcmc(
     engine,
     H_model,
@@ -434,16 +449,8 @@ def run_mcmc(
           MPI ranks; the other entries belong to this rank.
     """
 
-    # ── MPI ──────────────────────────────────────────────────────
-    try:
-        from mpi4py import MPI
-        comm    = MPI.COMM_WORLD
-        rank    = comm.Get_rank()
-        size    = comm.Get_size()
-        use_mpi = size > 1
-    except ImportError:
-        rank, size, use_mpi = 0, 1, False
-
+    comm, rank, size = mpi_world()
+    use_mpi  = size > 1
     chain_id = rank + 1
 
     # ── Capture real stdout NOW before any suppression ────────────

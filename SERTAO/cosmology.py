@@ -341,8 +341,8 @@ class GenericCosmology:
 class ScalarFieldCosmology(GenericCosmology):
     """
     GenericCosmology interface (distances, growth, r_d) for a solved
-    SERTAO.scalar_field.Quintessence, from which H0, Omega_m and the neutrino
-    parameters are taken.
+    SERTAO.scalar_field.Quintessence, from which H0, Omega_m, Omega_k and the
+    neutrino parameters are taken.
 
     The field does not cluster, so growth only depends on H(z).
     """
@@ -357,4 +357,5 @@ class ScalarFieldCosmology(GenericCosmology):
             sigma8_0=sigma8_0,
             Neff=scalar.p.get("Neff", NEFF_FID),
             omega_nu=scalar.p.get("sum_m", SUM_M_FID) / 93.14,
+            Omega_k=scalar.Omega_k,
         )

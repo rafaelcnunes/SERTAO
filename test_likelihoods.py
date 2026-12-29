@@ -166,13 +166,14 @@ def test_bbn_sensitivity():
     return f"Δ logL = {logL_good - logL_bad:.2f}"
 
 def test_bbn_peak():
-    """logL is maximised at omega_b*h2 = 0.02230."""
+    """Planck 2018, Table 2 (TT,TE,EE+lowE+lensing): 0.02237 +- 0.00015."""
     from likelihoods.BBN import BBNLikelihood
     bbn = BBNLikelihood()
     H0 = 100.0  # h=1 so omega_b*h2 = Omega_b
-    logL_peak, _ = bbn.loglkl(H0, 0.02230)
-    logL_off,  _ = bbn.loglkl(H0, 0.02500)
-    assert logL_peak > logL_off, "BBN peak not at omega_b*h2 = 0.02230"
+    logL_peak, _ = bbn.loglkl(H0, 0.02237)
+    assert abs(logL_peak) < 1e-12, "BBN peak not at omega_b*h2 = 0.02237"
+    for w in (0.02222, 0.02252):
+        assert abs(bbn.loglkl(H0, w)[0] + 0.5) < 1e-9, "BBN sigma is not 0.00015"
     return f"peak logL={logL_peak:.4f}"
 
 

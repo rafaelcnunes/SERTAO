@@ -143,7 +143,8 @@ class LikelihoodEngine:
     def __init__(
         self,
         datasets,
-        data_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+        data_dir=os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "data"),
         use_cache=True,
         cache_maxsize=50_000,
         fixed_params=None,
@@ -177,10 +178,10 @@ class LikelihoodEngine:
         self.dov      = DESDovekieLikelihood(data_dir, compress=compress_sne)        if "DES_Dovekie"   in datasets else None
         self.bao_desi = DESIBAOLikelihood(bao[0][-3:], data_dir) if bao else None
 
-        # ── Parameter index cache (set on first call) ─────────
-        self._param_names = None
-        self._idx_cdm     = None
-        self._idx_b       = None
+        # ── Model and parameters of the cached values ─────────
+        self._context = None
+        self._idx_cdm = None
+        self._idx_b   = None
 
     @classmethod
     def check_datasets(cls, datasets):
@@ -222,7 +223,6 @@ class LikelihoodEngine:
             warnings.warn("RSD and FS_DESI depend on sigma8, which was not "
                           "given: using the Planck value "
                           f"{self._fixed['sigma8']}.", UserWarning)
-        self._param_names = names
         self._idx_cdm = names.index("Omega_cdm") if "Omega_cdm" in names else None
         self._idx_b   = names.index("Omega_b")   if "Omega_b"   in names else None
 
@@ -340,8 +340,12 @@ class LikelihoodEngine:
         """
         theta = np.asarray(theta, dtype=np.float64)
 
-        if self._param_names is None:
+        # The cached values belong to one model and one set of parameters
+        context = (H_model, pre_check, *priors)
+        if context != self._context:
             self._init_indices(priors)
+            self.clear_cache()
+            self._context = context
 
         # ── LRU cache ─────────────────────────────────────────
         key = None

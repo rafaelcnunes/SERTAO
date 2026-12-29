@@ -1,5 +1,10 @@
+import os
+import sys
+
 import numpy as np
 import matplotlib.pyplot as plt
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from SERTAO.cosmology import GenericCosmology 
 

@@ -33,8 +33,8 @@ class Skip(Exception):
     pass
 
 
-def _class(**extra):
-    """CLASS with the Planck baseline; `extra` overrides or adds parameters."""
+def _need_class():
+    """The Class of classy; skips the test if it is not installed."""
     try:
         from classy import Class
     except ImportError:
@@ -42,7 +42,12 @@ def _class(**extra):
             import pytest
             pytest.skip("classy not installed")
         raise Skip("classy not installed")
-    c = Class()
+    return Class
+
+
+def _class(**extra):
+    """CLASS with the Planck baseline; `extra` overrides or adds parameters."""
+    c = _need_class()()
     c.set({"h": 0.6736, "omega_b": 0.02237, "omega_cdm": 0.12, **extra})
     c.compute()
     return c
@@ -260,7 +265,7 @@ def test_cmb_planck_cosmology_fits_compressed_cmb():
     for m, extra in ((LCDM, {}), (wCDM, {"w0": -1.0}),
                      (w0waCDM, {"w0": -1.0, "wa": 0.0}),
                      (LCDM_neutrinos, {"sum_m": 0.06})):
-        e.clear_cache(); e._param_names = None
+        e.clear_cache()
         p = {**PLANCK, **extra}
         chi2 = -2 * e.log_likelihood(list(p.values()), {k: 0 for k in p}, m.H_model)
         assert chi2 < 6.0, (m.__name__, chi2)
@@ -355,6 +360,7 @@ def test_cmb_lcdm_constraints_match_planck():
 
 
 def test_hybrid_default_background_has_radiation():
+    _need_class()
     from SERTAO.hybrid_cosmology import HybridCosmology
     from likelihoods.CMBTheta import CMBThetaLikelihood
     from theory_models import LCDM
@@ -1174,7 +1180,71 @@ def test_neutrino_masses_follow_the_parameters():
     _raises(ValueError, light_species, 0.0, {**p, "nu_masses": "wrong"})
 
 
+def test_scalar_field_cosmology_with_curvature():
+    """The curvature of the field solution also curves the distances."""
+    from SERTAO.cosmology import GenericCosmology, ScalarFieldCosmology
+    from SERTAO.scalar_field import ExponentialPotential, Quintessence
+    z = np.array([0.5, 2.0, 1090.0])
+    for Ok in (-0.1, 0.0, 0.1):
+        q = Quintessence(ExponentialPotential(0.5), {**PLANCK, "Omega_k": Ok})
+        c = ScalarFieldCosmology(q, Omega_b=PLANCK["Omega_b"])
+        ref = GenericCosmology(q.H, q.H0, q.Omega_m, PLANCK["Omega_b"], Omega_k=Ok)
+        assert np.allclose(c.DM(z), ref.DM(z), rtol=1e-12), Ok
+
+
+# ================================================================
+# Use of the library without run.py
+# ================================================================
+
+def test_engine_can_be_reused_with_another_model():
+    """The cache must not return the value of another H(z) or pre_check."""
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import LCDM, wCDM
+    theta, names = [68.0, 0.25, 0.05], ("H0", "Omega_cdm", "Omega_b")
+    fixed  = {"w0": -0.8}
+    fresh  = lambda th, pr, H: LikelihoodEngine(
+        ["BAO_DESI_DR2"], DATA, fixed_params=fixed).log_likelihood(th, pr, H)
+    priors = dict.fromkeys(names)
+    engine = LikelihoodEngine(["BAO_DESI_DR2"], DATA, fixed_params=fixed)
+    for M in (LCDM, wCDM, LCDM):
+        assert (engine.log_likelihood(theta, priors, M.H_model)
+                == fresh(theta, priors, M.H_model)), M.__name__
+    assert engine.log_likelihood(theta, priors, LCDM.H_model, lambda p: False) == -np.inf
+
+    # other names for the same numbers
+    other = dict.fromkeys(("H0", "Omega_b", "Omega_cdm"))
+    assert (engine.log_likelihood(theta, other, LCDM.H_model)
+            == fresh(theta, other, LCDM.H_model))
+
+    # the cache still works for repeated calls
+    engine.clear_cache()
+    n = engine.cache_info["hits"]
+    for _ in range(3):
+        engine.log_likelihood(theta, priors, wCDM.H_model)
+    assert engine.cache_info["hits"] == n + 2
+
+
+def test_engine_finds_the_data_by_default():
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import LCDM
+    theta = list(PLANCK.values())
+    L = [LikelihoodEngine(["BAO_DESI_DR2", "CC"], **kw).log_likelihood(
+            theta, PLANCK, LCDM.H_model) for kw in ({}, {"data_dir": DATA})]
+    assert np.isfinite(L[0]) and L[0] == L[1]
+
+
+def test_fs_desi_rejects_a_vanishing_sound_horizon():
+    """Dark energy that grows without limit in the past gives r_d = 0."""
+    from SERTAO.engine import LikelihoodEngine
+    from theory_models import w0waCDM
+    engine = LikelihoodEngine(["FS_DESI"], DATA, fixed_params={"sigma8": 0.8})
+    p = {"H0": 102.364, "Omega_cdm": 0.723, "Omega_b": 0.015, "w0": 1.733, "wa": 3.581}
+    with np.errstate(all="ignore"):
+        assert engine.log_likelihood(list(p.values()), p, w0waCDM.H_model) == -np.inf
+
+
 def test_hybrid_with_curvature():
+    _need_class()
     from SERTAO.hybrid_cosmology import HybridCosmology
     z = np.array([0.5, 2.0])
     with warnings.catch_warnings():

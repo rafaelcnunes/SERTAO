@@ -47,14 +47,6 @@ def config_path(config, model):
     return config or os.path.join(_HERE, "configs", f"{model}.yaml")
 
 
-def _mpi_rank():
-    try:
-        from mpi4py import MPI
-        return MPI.COMM_WORLD.Get_rank()
-    except ImportError:
-        return 0
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="SERTAO — cosmological parameter estimation",
@@ -77,9 +69,9 @@ def main():
 
     from SERTAO.config import ConfigError, load_config, load_model
     from SERTAO.engine import LikelihoodEngine
-    from SERTAO.MCMC   import CheckpointMismatch, run_mcmc
+    from SERTAO.MCMC   import CheckpointMismatch, mpi_world, run_mcmc
 
-    rank = _mpi_rank()
+    rank = mpi_world()[1]
 
     def stop(message):
         """Exit with the message, printed once under MPI."""

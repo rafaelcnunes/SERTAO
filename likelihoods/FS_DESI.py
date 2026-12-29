@@ -190,6 +190,8 @@ class FSDESILikelihood:
     def get_theory_vector(self, cosmo):
         """ShapeFit theory vector: (qiso, qap, df, dm) for each tracer."""
         s  = cosmo.rd_sound_horizon() / self._RD_FID
+        if not s > 0.0:                      # H(z) diverges in the early universe
+            return np.full(self.n_data, np.nan)
         DM = cosmo.DM(self.z_eff)
         DH = cosmo.DH(self.z_eff)
         DV = (DM**2 * self.z_eff * DH)**(1/3)

@@ -13,6 +13,7 @@ Run
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -344,7 +345,7 @@ def test_prior_transform_has_the_right_quantiles():
 def test_gaussian_prior_gives_the_analytic_evidence_and_posterior():
     """Gaussian x Gaussian, with the BBN likelihood on omega_b at fixed H0."""
     h2, m, s = 0.7**2, 0.0230, 0.0003                 # prior on omega_b
-    d, e = 0.02230, 0.00014                           # BBN likelihood
+    d, e = 0.02237, 0.00015                           # BBN likelihood
     for prior in (Gaussian(m / h2, s / h2), Gaussian(m / h2, s / h2, 0.0, 1.0)):
         with tempfile.TemporaryDirectory() as out:
             r = _run(out, ("BBN",), {"Omega_b": prior}, nlive=400, dlogz=0.01,
@@ -358,6 +359,34 @@ def test_gaussian_prior_gives_the_analytic_evidence_and_posterior():
         assert abs(mean - var * (m / s**2 + d / e**2)) < 0.15 * np.sqrt(var)
         std = np.sqrt(np.average((x - mean)**2, weights=r["weights"]))
         assert abs(std / np.sqrt(var) - 1) < 0.12
+
+
+def test_run_without_an_mpi_library():
+    """
+    mpi4py can be installed without an MPI library: importing MPI then raises
+    RuntimeError. A single run does not need it. Under mpirun it does, or all
+    the processes would write the same files.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        os.mkdir(os.path.join(tmp, "mpi4py"))
+        open(os.path.join(tmp, "mpi4py", "__init__.py"), "w").close()
+        with open(os.path.join(tmp, "mpi4py", "MPI.py"), "w") as f:
+            f.write("raise RuntimeError('cannot load MPI library')\n")
+        out = os.path.join(tmp, "chains")
+
+        def run(**env):
+            return subprocess.run(
+                [sys.executable, os.path.join(ROOT, "run.py"),
+                 os.path.join(ROOT, "configs", "examples", "cc.yaml"),
+                 "--nlive", "25", "--dlogz", "5", "--output", out],
+                capture_output=True, text=True, timeout=120,
+                env={**os.environ, "PYTHONPATH": tmp, **env})
+
+        r = run(OMPI_COMM_WORLD_SIZE="2")
+        assert r.returncode and "mpirun" in r.stderr, r.stderr[-500:]
+        assert not os.path.exists(out)
+        r = run()
+        assert r.returncode == 0 and "Run complete" in r.stdout, r.stderr[-500:]
 
 
 def test_getdist_reads_the_limits_of_a_gaussian_prior():
