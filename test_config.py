@@ -209,6 +209,21 @@ def test_values_the_model_cannot_use_are_refused():
     _refused(_replace("sum_m: 0.06", "sum_m: [-0.1, 0.6]"), "sum_m")
 
 
+def test_model_without_radiation_is_refused_if_the_sound_horizon_is_used():
+    import types
+    model = types.ModuleType("theory_models.no_radiation")
+    model.PRIORS  = {}
+    model.H_model = lambda z, p: p["H0"] * np.sqrt(0.3 * (1 + z)**3 + 0.7)
+    sys.modules[model.__name__] = model
+    try:
+        text = _replace("model: LCDM", "model: no_radiation")
+        _load(text)                                             # CC and BBN: fine
+        for data in ("BAO_DESI_DR2", "BAO_DESI_DR1", "BAO_2D", "CMB θ*"):
+            _refused(text.replace("[CC, BBN]", f"[{data}]"), "radiation")
+    finally:
+        del sys.modules[model.__name__]
+
+
 def test_bbn_with_cmb_gives_a_warning():
     assert not _load(BASE).notes
     notes = _load(_replace("[CC, BBN]", "[CMB θ*, BBN]")).notes

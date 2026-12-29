@@ -3,6 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from SERTAO.cosmology import GenericCosmology
+from SERTAO.neutrinos import light_species
 
 # ============================================================
 # Cosmological model
@@ -12,7 +13,8 @@ Omega_m = 0.315
 Omega_b = 0.049
 
 def H_LCDM(z):
-    return H0 * np.sqrt(Omega_m * (1.0 + z)**3 + (1.0 - Omega_m))
+    light, light0 = light_species(z, {'H0': H0})      # photons + neutrinos
+    return H0 * np.sqrt(Omega_m * (1 + z)**3 + light + 1 - Omega_m - light0)
 
 
 cosmo = GenericCosmology(

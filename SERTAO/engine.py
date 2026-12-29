@@ -132,6 +132,11 @@ class LikelihoodEngine:
         "Pantheon+", "Pantheon+SHOES", "Union3", "DES_Dovekie",
     }
 
+    # Their theory needs r_d or r_s(z*), hence H(z) in the early universe
+    SOUND_HORIZON_DATASETS = {
+        "BAO_DESI_DR1", "BAO_DESI_DR2", "BAO_2D", "FS_DESI", "CMB θ*",
+    }
+
     def __init__(
         self,
         datasets,
@@ -263,6 +268,32 @@ class LikelihoodEngine:
 
     def clear_cache(self):
         self._cache.clear()
+
+    def derived(self, samples, priors, H_model):
+        """
+        Derived parameters for each row of `samples`: {name: array}.
+
+        Omega_m   cdm + baryons, without neutrinos
+        omega_b   Omega_b h^2
+        S8        sigma8 (Omega_m / 0.3)^0.5, if sigma8 is sampled
+        rd        sound horizon at the drag epoch in Mpc, if a dataset uses it;
+                  nan where the model has no solution
+
+        Names that are already sampled are left out.
+        """
+        points = [self._build_params(priors, theta) for theta in samples]
+        H0, cdm, b = (np.array([p[k] for p in points], dtype=float)
+                      for k in ("H0", "Omega_cdm", "Omega_b"))
+        out = {"Omega_m": cdm + b, "omega_b": b * (H0 / 100.0)**2}
+        if "sigma8" in priors:
+            out["S8"] = (np.array([p["sigma8"] for p in points])
+                         * np.sqrt(out["Omega_m"] / 0.3))
+        if self.SOUND_HORIZON_DATASETS & set(self.datasets):
+            for p, Omega_m in zip(points, out["Omega_m"]):
+                p["Omega_m"] = Omega_m
+            out["rd"] = np.array([self._cosmology(p, H_model).rd_sound_horizon()
+                                  for p in points])
+        return {k: v for k, v in out.items() if k not in priors}
 
     def sne_compression_error(self, theta, priors, H_model):
         """

@@ -241,13 +241,20 @@ _LATEX = {
     "n_pot":      r"n_{\rm pot}",
     "w0":         r"w_0",
     "wa":         r"w_a",
+    "omega_b":    r"\omega_b",
+    "S8":         r"S_8",
+    "rd":         r"r_d",
 }
 
 
-def save_getdist(samples, weights, loglikes, priors,
+def save_getdist(samples, weights, loglikes, priors, derived=None,
                  root_name="LCDM", chain_id=1, output_dir="chains"):
     """
-    Save chains in GetDist format: weight | -ln L | params...
+    Save chains in GetDist format: weight | -ln L | params... | derived...
+
+    `derived` is {name: array}; GetDist marks these names with an asterisk.
+    Points without a solution (derived = nan), which have zero weight, are left
+    out.
 
     `loglikes` is +ln L; GetDist expects the opposite sign. The prior limits
     {param: (min, max)} go to the .ranges file, which GetDist uses to correct
@@ -255,13 +262,15 @@ def save_getdist(samples, weights, loglikes, priors,
     """
     os.makedirs(output_dir, exist_ok=True)
     base = os.path.join(output_dir, f"{root_name}_{chain_id}")
-    np.savetxt(f"{base}.txt",
-               np.column_stack([weights, -loglikes, samples]),
-               fmt="%.8e")
+    derived = derived or {}
+    table   = np.column_stack([weights, -loglikes, samples, *derived.values()])
+    np.savetxt(f"{base}.txt", table[np.all(np.isfinite(table), axis=1)], fmt="%.8e")
     if chain_id == 1:
         with open(os.path.join(output_dir, f"{root_name}.paramnames"), "w") as f:
             for p in priors:
                 f.write(f"{p}\t{_LATEX.get(p, p)}\n")
+            for p in derived:
+                f.write(f"{p}*\t{_LATEX.get(p, p)}\n")
         with open(os.path.join(output_dir, f"{root_name}.ranges"), "w") as f:
             for p, (lo, hi) in priors.items():
                 f.write(f"{p}\t{float(lo)} {float(hi)}\n")
@@ -593,7 +602,8 @@ def run_mcmc(
 
     chain_file = save_getdist(
         samples=samples, weights=weights, loglikes=loglikes,
-        priors=priors, root_name=analysis_name,
+        priors=priors, derived=engine.derived(samples, priors, H_model),
+        root_name=analysis_name,
         chain_id=chain_id, output_dir=output_dir,
     )
 
@@ -640,6 +650,9 @@ def run_mcmc(
         for name, val in zip(param_names, p_best):
             print(f"    {name:<14} = {val:.6f}")
         print(f"    {'chi2_eff':<14} = {chi2:.4f}")
+        print("  Derived parameters at the same point:")
+        for name, val in engine.derived([p_best], priors, H_model).items():
+            print(f"    {name:<14} = {val[0]:.6f}")
         if sne is not None and sne > 0.05:
             print(f"\n  WARNING    : the supernova compression changes chi2 by {sne:.3f}"
                   " at the best fit.\n               Set compress_sne: false in the"

@@ -291,6 +291,46 @@ def test_sound_horizon_matches_class():
         assert abs(scalar.sound_horizon(1090.0) / got - 1) < 1e-12
 
 
+def test_drag_sound_horizon_matches_class():
+    """r_d from CLASS 3.4.1 (thermodynamics rs_d, one massive neutrino).
+    The last three have dark energy in the early universe, up to 6% of H^2."""
+    from theory_models import w0waCDM
+    planck = (0.02237, 0.14237, 3.044, 0.6736, 0.06)
+    for (wb, wm, Neff, h, sum_m), w0, wa, ref, tol in (
+            (planck, -1.0, 0.0, 147.107, 3e-5),
+            ((0.022440, 0.143159, 3.044, 0.8642, 0.06), -1.0, 0.0, 146.840, 3e-5),
+            ((0.021602, 0.149458, 3.044, 0.6210, 0.06), -1.0, 0.0, 145.917, 3e-5),
+            ((0.008158, 0.038664, 2.9915, 0.5276, 0.06), -1.0, 0.0, 212.688, 6e-4),
+            ((0.032009, 0.281785, 4.4463, 0.6918, 0.06), -1.0, 0.0, 111.376, 6e-4),
+            ((0.022149, 0.140630, 2.5295, 0.6755, 0.30), -1.0, 0.0, 150.295, 6e-4),
+            ((0.010954, 0.369486, 3.6219, 0.7444, 0.30), -1.0, 0.0, 116.686, 6e-4),
+            (planck, -0.9, 0.80, 146.371, 3e-5),
+            (planck, -1.0, 0.90, 146.560, 3e-5),
+            (planck, -0.8, 0.75, 144.476, 3e-5)):
+        q = {"H0": 100 * h, "Omega_cdm": (wm - wb) / h**2, "Omega_b": wb / h**2,
+             "Neff": Neff, "sum_m": sum_m, "w0": w0, "wa": wa}
+        got = _cosmo(w0waCDM, q).rd_sound_horizon()
+        assert abs(got / ref - 1) < tol, (wb, wm, Neff, w0, wa, got, ref)
+
+
+def test_sound_horizon_requires_radiation():
+    """Without photons and neutrinos in H(z), r_s would be silently wrong."""
+    from SERTAO.cosmology import GenericCosmology
+    from SERTAO.neutrinos import OMEGA_GAMMA_H2
+    for photons in (0.0, OMEGA_GAMMA_H2 / 0.49):
+        c = GenericCosmology(lambda z: 70 * np.sqrt(0.3 * (1 + z)**3 + 0.7
+                                                    + photons * (1 + z)**4), 70, 0.3)
+        for f in (c.rd_sound_horizon, lambda: c.sound_horizon(1090.0)):
+            try:
+                f()
+            except ValueError as e:
+                assert "radiation" in str(e)
+            else:
+                raise AssertionError(photons)
+    nan = GenericCosmology(lambda z: np.full(np.shape(z), np.nan), 70, 0.3)
+    assert np.isnan(nan.rd_sound_horizon())             # rejected by the engine
+
+
 def test_cmb_lcdm_constraints_match_planck():
     """Planck 2018 (TT,TE,EE+lowE+lensing): H0 = 67.36 +- 0.54,
     Omega_m = 0.3153 +- 0.0073."""

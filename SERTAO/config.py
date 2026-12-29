@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import yaml
 
+from SERTAO.cosmology import GenericCosmology
 from SERTAO.engine import PLANCK_DEFAULTS, LikelihoodEngine
 from SERTAO.MCMC import METHODS
 
@@ -196,7 +197,7 @@ def _validate(raw, overrides):
 
     model  = load_model(str(raw["model"]))
     params = _params(raw["params"], str(raw["model"]), model, datasets)
-    _check_model_accepts(model, params)
+    _check_model_accepts(model, params, datasets)
 
     sampler = raw.get("sampler") or {}
     if not isinstance(sampler, dict):
@@ -276,13 +277,20 @@ def _params(raw, model_name, model, datasets):
     return params
 
 
-def _check_model_accepts(model, params):
-    """Evaluate H(z) at the prior corners, to stop now and not hours later."""
+def _check_model_accepts(model, params, datasets):
+    """
+    Evaluate H(z), and the sound horizon if it is used, at the prior corners,
+    to stop now and not hours later.
+    """
     for i in (0, 1):
         p = {k: v[i] if isinstance(v, tuple) else v for k, v in params.items()}
         try:
             with np.errstate(all="ignore"):
                 model.H_model(np.array([0.0, 1.0]), p)
+                if LikelihoodEngine.SOUND_HORIZON_DATASETS & set(datasets):
+                    GenericCosmology(lambda z: model.H_model(z, p), p["H0"],
+                                     p["Omega_cdm"] + p["Omega_b"], p["Omega_b"],
+                                     Neff=p["Neff"]).rd_sound_horizon()
         except Exception as exc:
             raise ConfigError(f"params: the model fails at the "
                               f"{('lower', 'upper')[i]} prior limits: "

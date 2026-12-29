@@ -280,6 +280,45 @@ def test_getdist_reads_the_chains_correctly():
             assert (g.ranges.getLower(name), g.ranges.getUpper(name)) == (lo, hi), name
 
 
+def _load_chains(out):
+    from getdist import loadMCSamples
+    with contextlib.redirect_stdout(io.StringIO()):
+        return loadMCSamples(os.path.join(out, "T"), no_cache=True)
+
+
+def test_derived_parameters_are_in_the_chains():
+    """Omega_m, omega_b, S8 and r_d, marked as derived for GetDist."""
+    from SERTAO.cosmology import GenericCosmology
+    priors = {**PRIORS, "Omega_cdm": (0.2, 0.3), "sigma8": (0.6, 1.0)}
+    with tempfile.TemporaryDirectory() as out:
+        r = _run(out, ("BBN", "BAO_DESI_DR2", "RSD"), priors, H=H_partial)
+        g = _load_chains(out)
+        assert "Omega_m" in r["stdout"] and "rd " in r["stdout"]
+    assert g.getParamNames().list() == [*priors, "Omega_m", "omega_b", "S8", "rd"]
+    assert [p.name for p in g.getParamNames().names if p.isDerived] == [
+        "Omega_m", "omega_b", "S8", "rd"]
+    p = g.getParams()
+    assert np.allclose(p.Omega_m, p.Omega_cdm + p.Omega_b, rtol=1e-6)
+    assert np.allclose(p.omega_b, p.Omega_b * (p.H0 / 100)**2, rtol=1e-6)
+    assert np.allclose(p.S8, p.sigma8 * np.sqrt(p.Omega_m / 0.3), rtol=1e-6)
+    for i in (0, len(p.H0) // 2, -1):
+        q = {"H0": p.H0[i], "Omega_cdm": p.Omega_cdm[i], "Omega_b": p.Omega_b[i]}
+        c = GenericCosmology(lambda z: H_model(z, q), q["H0"], p.Omega_m[i], q["Omega_b"])
+        assert np.isclose(p.rd[i], c.rd_sound_horizon(), rtol=1e-6)
+
+
+def test_derived_parameters_depend_on_the_analysis():
+    """No r_d without data that use it, no S8 without sigma8, and a sampled
+    parameter is never replaced by a derived one."""
+    with tempfile.TemporaryDirectory() as out:
+        _run(out)
+        assert _load_chains(out).getParamNames().list() == [*PRIORS, "Omega_m", "omega_b"]
+    with tempfile.TemporaryDirectory() as out:
+        priors = {**PRIORS, "Omega_m": (0.0, 1.0)}
+        _run(out, priors=priors)
+        assert _load_chains(out).getParamNames().list() == [*priors, "omega_b"]
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in list(globals().items()) if k.startswith("test_")]

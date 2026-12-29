@@ -182,26 +182,41 @@ class GenericCosmology:
         return float(DV[0]) if DV.size == 1 else DV
 
     # ======================================================
-    # Sound horizon (fitting formula)
+    # Sound horizon
     # ======================================================
+
+    def drag_redshift(self):
+        """
+        Redshift of the baryon drag epoch.
+
+        Fit to CLASS 3.4.1 in terms of omega_b, N_eff (through the helium
+        abundance) and the expansion rate at that epoch. Using H(z) instead of
+        omega_m makes it valid also for a modified early expansion.
+        """
+        x = np.log(self.omega_b / 0.0224)
+        y = np.log(self._H_grid(np.array([1060.0]))[0] / 1.5135e6)
+        n = self.Neff / 3.044 - 1.0
+        return np.exp(6.966335
+                      + x * (0.045897 + 0.004794*x - 0.016690*y - 0.000687*n)
+                      + y * (0.027077 + 0.012749*y + 0.001829*n)
+                      + 0.001051*n)
 
     def rd_sound_horizon(self):
         """
-        Comoving sound horizon at the drag epoch (Mpc). Fitting formula calibrated against CLASS/CAMB.
+        Comoving sound horizon at the drag epoch (Mpc).
+
+        Relative difference from CLASS: 2e-5 near the Planck cosmology,
+        < 6e-4 for 0.007 < omega_b < 0.033, 0.03 < omega_m < 0.45 and
+        2 < N_eff < 4.5.
         """
-        return (
-            147.05
-            * (self.omega_m / 0.1432) ** (-0.23)
-            * (self.Neff    / 3.044)  ** (-0.10)
-            * (self.omega_b / 0.02236) ** (-0.13)
-        )
+        return self.sound_horizon(self.drag_redshift())
 
     def sound_horizon(self, z):
         """
         Comoving sound horizon at z (Mpc):  int_z^inf c_s dz' / H(z').
 
-        H(z) must include photons and neutrinos. With a = 1/(1+z), the
-        integrand c_s / (a^2 H) is smooth down to a = 0.
+        With a = 1/(1+z), the integrand c_s / (a^2 H) is smooth down to a = 0,
+        provided that H(z) includes photons and neutrinos; ValueError if not.
         """
         x, w  = _GAUSS_LEGENDRE
         a_max = 1.0 / (1.0 + z)
@@ -209,6 +224,13 @@ class GenericCosmology:
         R     = 0.75 * self.omega_b / OMEGA_GAMMA_H2 * a      # baryon loading
         c_s   = self.c / np.sqrt(3.0 * (1.0 + R))
         H     = self._H_grid(1.0 / a - 1.0)
+
+        # The first node is at z ~ 10^6, where only radiation matters
+        photons_and_neutrinos = OMEGA_GAMMA_H2 * (1.0 + 0.2271 * self.Neff)
+        if a[0]**4 * (H[0] / 100.0)**2 < 0.8 * photons_and_neutrinos:
+            raise ValueError("the sound horizon needs H(z) with radiation: add "
+                             "photons and neutrinos with "
+                             "SERTAO.neutrinos.light_species")
         return float(0.5 * a_max * (w @ (c_s / (a**2 * H))))
 
     # ======================================================

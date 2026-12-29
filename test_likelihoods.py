@@ -543,11 +543,7 @@ def test_engine_bbn_bao():
         "Omega_b":   (0.02, 0.06),
     }
 
-    def H_model(z, p):
-        H0 = p["H0"]; h = H0/100
-        Om = p["Omega_cdm"] + p["Omega_b"]
-        OL = 1.0 - Om
-        return H0 * np.sqrt(Om*(1+z)**3 + OL)
+    from theory_models.LCDM import H_model
 
     # Planck-like point
     theta_good = np.array([67.36, 0.2642, 0.0493])

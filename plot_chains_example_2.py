@@ -4,9 +4,11 @@ from getdist import loadMCSamples, plots
 
 def load_samples_with_omegam(path):
     """
-    Carrega chains do GetDist e adiciona Omega_m derivado.
+    Carrega chains do GetDist, com Omega_m (cadeias antigas não o contêm).
     """
     samples = loadMCSamples(path)
+    if samples.getParamNames().hasParam('Omega_m'):
+        return samples
 
     p = samples.getParams()
     Omega_m = p.Omega_cdm + p.Omega_b
@@ -46,6 +48,8 @@ params_to_plot = [
     'H0',
     'M_B',
 ]
+params_to_plot = [p for p in params_to_plot
+                  if any(s.getParamNames().hasParam(p) for s in samples.values())]
 
 
 # ============================================================
