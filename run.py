@@ -5,7 +5,8 @@ Usage
 -----
     python run.py configs/LCDM.yaml
     python run.py configs/examples/pantheon_plus.yaml --nlive 500
-    mpirun -np 4 python run.py configs/LCDM.yaml
+    python run.py configs/LCDM.yaml --pool 8       # one run, 8 processes: faster
+    mpirun -np 4 python run.py configs/LCDM.yaml   # 4 independent runs
     python run.py --model LCDM          # same as configs/LCDM.yaml
 
 The YAML file defines the analysis: model, datasets, parameters and sampler.
@@ -15,6 +16,7 @@ dataset. The configuration used is saved with the chains.
 Arguments
 ---------
 --nlive, --dlogz, --output   Replace the values of the file
+--pool N      Share the likelihood evaluations of the run among N processes
 --no-resume   Start fresh even if a checkpoint exists. A checkpoint created by
               a different configuration is refused unless this is given.
 --debug       Print which dataset rejected a point
@@ -63,11 +65,15 @@ def main():
     parser.add_argument("--nlive", type=int, help="Number of live points")
     parser.add_argument("--dlogz", type=float, help="Stopping Δ log Z")
     parser.add_argument("--output", help="Output directory for chains")
+    parser.add_argument("--pool", type=int, default=1, metavar="N",
+                        help="Processes sharing one run (default: 1)")
     parser.add_argument("--no-resume", action="store_true",
                         help="Start fresh, ignoring any existing checkpoint")
     parser.add_argument("--debug", action="store_true",
                         help="Print which dataset rejected each point")
     args = parser.parse_args()
+    if args.pool < 1:
+        parser.error("--pool must be >= 1")
 
     from SERTAO.config import ConfigError, load_config, load_model
     from SERTAO.engine import LikelihoodEngine
@@ -106,6 +112,8 @@ def main():
             nlive         = cfg.nlive,
             dlogz         = cfg.dlogz,
             output_dir    = cfg.output,
+            method        = cfg.method,
+            pool          = args.pool,
             resume        = not args.no_resume,
             pre_check     = getattr(model, "pre_check", None),
             debug         = args.debug,

@@ -18,8 +18,8 @@ pip install -e .
 # Run a standard ΛCDM analysis
 python run.py configs/LCDM.yaml
 
-# Run with MPI (4 independent chains)
-mpirun -np 4 python run.py configs/LCDM.yaml
+# The same run, shared by 8 processes
+python run.py configs/LCDM.yaml --pool 8
 
 # Verify that all likelihoods are working
 python test_likelihoods.py
@@ -31,9 +31,11 @@ python test_likelihoods.py
 
 - Python ≥ 3.9
 - numpy, scipy, matplotlib, pandas, h5py, dynesty, getdist, pyyaml, mpi4py
+- numba (optional: makes the scalar field ~5 times faster)
+- classy (optional: only for `HybridCosmology` and some validation tests)
 
 ```bash
-pip install numpy scipy matplotlib pandas h5py dynesty getdist pyyaml mpi4py
+pip install numpy scipy matplotlib pandas h5py dynesty getdist pyyaml mpi4py numba
 ```
 
 ---
@@ -55,9 +57,14 @@ params:                            # EVERY parameter of the analysis
   Neff:       3.044
   M_B:        [-21, -18]           # needed by Pantheon+
 
-sampler: {nlive: 300, dlogz: 0.1}  # optional (default values shown)
+sampler: {nlive: 300, dlogz: 0.1, method: rwalk}  # optional (default values shown)
 output: chains/                    # optional
+compress_sne: true                 # optional
 ```
+
+`method` is `rwalk` or `unif`. In a few dimensions `unif` needs ~3 times fewer likelihood evaluations; above ~8 parameters use `rwalk`.
+
+`compress_sne` evaluates Pantheon+ and DES-Dovekie from the distances at 60 redshifts instead of the full covariance matrix, with an error below 0.005 in χ². It assumes that the distance modulus is smooth. At the end of a run SERTAO compares both at the best fit and warns if they differ; in that case set `compress_sne: false`.
 
 Nothing is assumed silently. A missing or unused parameter, a misspelled entry or datasets that count the same data twice stop the run with a message that says what to change.
 
@@ -218,10 +225,13 @@ python run.py configs/LCDM.yaml                        # standard run
 python run.py configs/LCDM.yaml --nlive 500            # more live points (higher accuracy)
 python run.py configs/LCDM.yaml --output my_results/   # custom output directory
 python run.py configs/LCDM.yaml --no-resume            # start fresh (ignore checkpoint)
-mpirun -np 4 python run.py configs/LCDM.yaml           # 4 parallel chains (recommended)
+python run.py configs/LCDM.yaml --pool 8               # 8 processes share one run
+mpirun -np 4 python run.py configs/LCDM.yaml           # 4 independent runs
 ```
 
-Runs are automatically resumed from the last checkpoint if interrupted. A checkpoint is only used by the analysis that created it: if the priors, datasets, `nlive`, model, data or code changed, the run stops and says what is different, without touching any file. Use `--no-resume` to start over, or a new `name` or `--output` to keep both.
+`--pool` makes one run finish sooner. `mpirun` makes several complete runs with separate chains: it does not finish sooner, but tests convergence and reduces the error of log Z. The evidence and the best fit reported are those of all runs combined. Each process uses one BLAS thread unless `OMP_NUM_THREADS` is set.
+
+Runs are automatically resumed from the last checkpoint if interrupted. The number of processes may change when resuming with `--pool`. A checkpoint is only used by the analysis that created it: if the priors, datasets, `nlive`, `method`, model, data or code changed, the run stops and says what is different, without touching any file. Use `--no-resume` to start over, or a new `name` or `--output` to keep both.
 
 The terminal displays a live table updated every 30 seconds:
 

@@ -34,13 +34,13 @@ def H_other(z, p):
 
 
 def _run(out, datasets=("BBN", "CC"), priors=PRIORS, H=H_model, fixed=None,
-         nlive=40, dlogz=1.0, resume=True):
+         nlive=40, dlogz=1.0, resume=True, **kw):
     engine = LikelihoodEngine(datasets, os.path.join(ROOT, "data"),
                               fixed_params=fixed)
     text = io.StringIO()
     with contextlib.redirect_stdout(text):
         res = MCMC.run_mcmc(engine, H, priors, "T", list(datasets), nlive=nlive,
-                            dlogz=dlogz, output_dir=out, resume=resume)
+                            dlogz=dlogz, output_dir=out, resume=resume, **kw)
     res["stdout"] = text.getvalue()
     return res
 
@@ -100,7 +100,7 @@ def test_interrupted_run_is_continued():
             MCMC._SERTAOLikelihood(
                 LikelihoodEngine(("BBN", "CC"), os.path.join(ROOT, "data")),
                 PRIORS, H_model),
-            MCMC.UniformPrior(PRIORS), nlive=40)
+            MCMC.UniformPrior(PRIORS), 40, "rwalk")
         sampler.run_nested(maxiter=60, add_live=False, print_progress=False)
         partial = np.array(sampler.results.samples)
         path = os.path.join(out, "T_checkpoint_rank0.pkl")
@@ -112,6 +112,96 @@ def test_interrupted_run_is_continued():
         assert len(r["samples"]) > len(partial)
         assert np.array_equal(r["samples"][:60], partial[:60])
         assert abs(r["logZ"] - ref["logZ"]) < 5 * (r["logZerr"] + ref["logZerr"])
+
+
+def test_workers_share_one_run():
+    """pool = n: one chain, resumable with any number of workers."""
+    with tempfile.TemporaryDirectory() as out, \
+            tempfile.TemporaryDirectory() as serial:
+        ref = _run(serial, nlive=100, dlogz=0.1)
+        r = _run(out, nlive=100, dlogz=0.1, pool=2)
+        assert "2 workers" in r["stdout"]
+        assert [f for f in sorted(os.listdir(out)) if f.endswith(".txt")] \
+            == ["T_1.txt", "T_logZ.txt"]
+        assert abs(r["logZ"] - ref["logZ"]) < 4 * np.hypot(r["logZerr"], ref["logZerr"])
+        for i in range(2):
+            m = [np.average(x["samples"][:, i], weights=x["weights"]) for x in (r, ref)]
+            assert abs(m[0] - m[1]) < 0.5 * np.std(ref["samples"][:, i])
+        _refused(out, "datasets", nlive=100, dlogz=0.1, datasets=("BBN",))
+        assert _run(out, nlive=100, dlogz=0.1)["logZ"] == r["logZ"]
+
+        # Checkpoint of a serial run, half way, continued by two workers
+        path = os.path.join(out, "T_checkpoint_rank0.pkl")
+        likelihood = MCMC._SERTAOLikelihood(
+            LikelihoodEngine(("BBN", "CC"), os.path.join(ROOT, "data")), PRIORS, H_model)
+        s = MCMC._new_sampler(likelihood, MCMC.UniformPrior(PRIORS), 40, "rwalk")
+        s.run_nested(maxiter=60, add_live=False, print_progress=False)
+        first = np.array(s.results.samples)
+        s.save(path)
+        r = _run(out, pool=2)
+        assert "resuming" in r["stdout"] and np.array_equal(r["samples"][:60], first[:60])
+
+
+def test_sampling_method():
+    with tempfile.TemporaryDirectory() as out:
+        a = _run(out, nlive=100, dlogz=0.1, method="unif")
+        assert "unif" in a["stdout"]
+        _refused(out, "method", nlive=100, dlogz=0.1, method="rwalk")
+        b = _run(out, nlive=100, dlogz=0.1, method="rwalk", resume=False)
+        assert abs(a["logZ"] - b["logZ"]) < 4 * np.hypot(a["logZerr"], b["logZerr"])
+
+
+def test_checkpoint_does_not_store_the_data():
+    """The likelihood is rebuilt from the configuration, not unpickled."""
+    with tempfile.TemporaryDirectory() as out:
+        _run(out)
+        with open(os.path.join(out, "T_checkpoint_rank0.pkl"), "rb") as f:
+            content = f.read()
+        assert b"LikelihoodEngine" not in content and b"HzTable" not in content
+
+
+def test_independent_runs_are_combined():
+    """Four runs give the evidence of one run with four times the live points."""
+    runs = []
+    with tempfile.TemporaryDirectory() as out:
+        for _ in range(4):
+            runs.append(_run(out, H=H_partial, nlive=60, dlogz=0.1, resume=False))
+    res = [r["results"] for r in runs]
+    logz, err = MCMC._combined_evidence(res)
+    assert MCMC._combined_evidence(res[:1]) == (runs[0]["logZ"], runs[0]["logZerr"])
+    z = np.array([r["logZ"] for r in runs])
+    assert abs(logz - np.log(np.mean(np.exp(z - z.max()))) - z.max()) < 0.1
+    assert abs(err / (runs[0]["logZerr"] / 2) - 1) < 0.2
+
+
+def test_mpi_reports_the_combined_evidence():
+    import shutil
+    import subprocess
+    if not shutil.which("mpirun"):
+        return
+    with tempfile.TemporaryDirectory() as out:
+        config = os.path.join(out, "c.yaml")
+        with open(config, "w") as f:
+            f.write("{name: T, model: LCDM, datasets: [BBN, CC], params: "
+                    "{H0: [60, 80], Omega_b: [0.03, 0.07], "
+                    "Omega_cdm: 0.26, sum_m: 0.06, Neff: 3.044}}")
+        # MPI is already running in this process: do not pass its state on
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("OMPI_", "PMIX_", "PRTE_"))}
+        text = subprocess.run(
+            ["mpirun", "--oversubscribe", "-np", "2", sys.executable,
+             os.path.join(ROOT, "run.py"), config, "--nlive", "40", "--dlogz",
+             "1", "--output", out], capture_output=True, text=True, timeout=100,
+            check=True, env=env).stdout
+        with open(os.path.join(out, "T_logZ.txt")) as f:
+            saved = f.read()
+        chains = [np.loadtxt(os.path.join(out, f"T_{i}.txt")) for i in (1, 2)]
+    each = [float(l.split()[4]) for l in saved.splitlines() if l.startswith("# chain")]
+    total = [float(l.split("=")[1]) for l in saved.splitlines() if "=" in l]
+    assert len(each) == 2 and len(total) == 2, saved
+    assert min(each) - 0.2 < total[0] < max(each) + 0.2
+    best = min(c[:, 1].min() for c in chains)            # over all chains
+    assert f"= {2 * best:.4f}" in text, (2 * best, text[-900:])
 
 
 def test_unreadable_checkpoint_is_not_overwritten():

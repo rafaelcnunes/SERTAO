@@ -274,7 +274,8 @@ class LikelihoodEngine:
             return None
         p = self._build_params(priors, theta)
         p["Omega_m"] = p["Omega_cdm"] + p["Omega_b"]
-        cosmo, M = self._cosmology(p, H_model), p.get("M_B", 0.0)
+        cosmo = self._cosmology(p, H_model)
+        M     = 0.0 if lik is self.dov else p["M_B"]
         return 2.0 * abs(lik.loglkl(cosmo, M)[0] - lik.loglkl_full(cosmo, M)[0])
 
     # ----------------------------------------------------------

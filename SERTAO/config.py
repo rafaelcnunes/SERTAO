@@ -10,7 +10,7 @@ Run configuration in YAML.
       Omega_b:   [0.02, 0.08]
       sum_m:     0.06                  # number: fixed
       Neff:      3.044
-    sampler: {nlive: 300, dlogz: 0.1}  # optional
+    sampler: {nlive: 300, dlogz: 0.1}  # optional; method: rwalk or unif
     output: chains/                    # optional
     compress_sne: true                 # optional; false = full covariance
 
@@ -32,13 +32,14 @@ import numpy as np
 import yaml
 
 from SERTAO.engine import PLANCK_DEFAULTS, LikelihoodEngine
+from SERTAO.MCMC import METHODS
 
 ROOT       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT, "theory_models")
 
 _KEYS    = ("name", "model", "datasets", "params", "sampler", "output",
             "compress_sne")
-_SAMPLER = {"nlive": 300, "dlogz": 0.1}
+_SAMPLER = {"nlive": 300, "dlogz": 0.1, "method": "rwalk"}
 _OUTPUT  = "chains"
 
 # Used by the engine for every model, with suggested values
@@ -73,6 +74,7 @@ class RunConfig:
     nlive:    int
     dlogz:    float
     output:   str
+    method:   str = "rwalk"
     compress_sne: bool = True
     notes:    list = field(default_factory=list)     # warnings for the user
 
@@ -90,7 +92,8 @@ class RunConfig:
             "name": self.name, "model": self.model, "datasets": self.datasets,
             "params": {k: list(v) if isinstance(v, tuple) else v
                        for k, v in self.params.items()},
-            "sampler": {"nlive": self.nlive, "dlogz": self.dlogz},
+            "sampler": {"nlive": self.nlive, "dlogz": self.dlogz,
+                        "method": self.method},
             "output": self.output,
             "compress_sne": self.compress_sne,
         }
@@ -206,6 +209,9 @@ def _validate(raw, overrides):
         raise ConfigError(f"sampler: nlive must be a positive integer, got {nlive}")
     if dlogz <= 0:
         raise ConfigError(f"sampler: dlogz must be > 0, got {dlogz}")
+    if sampler["method"] not in METHODS:
+        raise ConfigError(f"sampler: unknown method {sampler['method']!r}. "
+                          f"Available: {', '.join(METHODS)}")
 
     notes = []
     if "BBN" in datasets and "CMB θ*" in datasets:
@@ -219,7 +225,8 @@ def _validate(raw, overrides):
 
     output = str(overrides.get("output", raw.get("output") or _OUTPUT))
     return RunConfig(name, str(raw["model"]), datasets, params, int(nlive), dlogz,
-                     os.path.normpath(output), compress, notes)
+                     os.path.normpath(output), str(sampler["method"]), compress,
+                     notes)
 
 
 def _params(raw, model_name, model, datasets):

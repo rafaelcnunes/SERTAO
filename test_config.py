@@ -97,6 +97,9 @@ def test_sampler_and_output_are_optional_and_can_be_overridden():
     text = BASE.split("sampler:")[0]
     c = _load(text)
     assert (c.nlive, c.dlogz, c.output) == (300, 0.1, "chains")
+    assert c.method == "rwalk"
+    c = _load(_replace("nlive: 40", "nlive: 40, method: unif"))
+    assert c.method == "unif" and "method: unif" in c.to_yaml()
     c = _load(BASE + "output: here/\n", nlive=77, dlogz=0.5, output="there")
     assert (c.nlive, c.dlogz, c.output) == (77, 0.5, "there")
 
@@ -166,6 +169,7 @@ def test_bad_values_are_refused():
                 "[60, .inf]", ".nan", "{min: 60, max: 80}", ""):
         _refused(_replace("H0: [60, 80]", f"H0: {bad}"), "H0")
     for old, new, word in (("nlive: 40", "nlive: 0", "nlive"),
+                           ("nlive: 40", "nlive: 40, method: unfi", "unif"),
                            ("nlive: 40", "nlive: 40.5", "nlive"),
                            ("dlogz: 1", "dlogz: -1", "dlogz"),
                            ("name: T", "name: a/b", "name"),
@@ -312,9 +316,13 @@ def test_full_supernova_covariance_can_be_requested():
         err.append(e.sne_compression_error(x, c.priors, H))
     assert 0 < abs(lnL[0] - lnL[1]) < 5e-3
     assert np.isclose(err[0], 2 * abs(lnL[0] - lnL[1]), rtol=1e-3) and err[1] == 0.0
+    # DES_Dovekie has no M_B: it is marginalised analytically
+    c = load_config(os.path.join(ROOT, "configs", "LCDM.yaml"))
+    e = LikelihoodEngine(c.datasets, DATA, fixed_params=c.fixed)
+    assert e.sne_compression_error([68.0, 0.255, 0.048], c.priors, H) < 5e-3
     # Nothing to compress
     e = LikelihoodEngine(["CC"], DATA, fixed_params=c.fixed)
-    assert e.sne_compression_error(x, c.priors, H) is None
+    assert e.sne_compression_error([68.0, 0.255, 0.048], c.priors, H) is None
 
 
 def test_one_blas_thread_per_process():
