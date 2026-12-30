@@ -335,6 +335,17 @@ def test_bbn_with_cmb_gives_a_warning():
         assert len(notes) == 1 and "BBN" in notes[0] and cmb in notes[0], cmb
 
 
+def test_cmb_with_another_neff_gives_a_warning():
+    """The compressions assume N_eff = 3.044, but say nothing if it changes."""
+    for cmb in ("CMB θ*", "CMB_PR4", "CMB_PR4_ACT_SPT"):
+        text = _replace("[CC, BBN]", f"[CC, {cmb}]")
+        assert not _load(text).notes
+        for value in ("[2, 4]", "4.0", "{mean: 3.0, sigma: 0.2}"):
+            notes = _load(text.replace("Neff: 3.044", f"Neff: {value}")).notes
+            assert len(notes) == 1 and "N_eff" in notes[0] and cmb in notes[0], notes
+    assert not _load(BASE.replace("Neff: 3.044", "Neff: [2, 4]")).notes
+
+
 # ================================================================
 # Files shipped in configs/
 # ================================================================

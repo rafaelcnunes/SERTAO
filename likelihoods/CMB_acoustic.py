@@ -14,8 +14,8 @@
 # for free neutrino masses, curvature and any late dark energy, and
 # carry no information on sigma8.
 #
-# They assume standard physics until recombination, and dark matter
-# that evolves as (1+z)^3 after it.
+# They assume standard physics until recombination, with N_eff = 3.044,
+# and dark matter that evolves as (1+z)^3 after it.
 # ============================================================
 
 import os

@@ -1,13 +1,15 @@
-# LCDM with free neutrino mass. For a free N_eff use  Neff: [1, 5].
+# LCDM with free neutrino mass.
 # Format of this file: see configs/LCDM.yaml.
 #
-# CMB θ* was compressed with sum_m = 0.06 eV: do not quote bounds on sum_m
-# obtained with it; use CMB_PR4_ACT_SPT for that. It also shares the
-# omega_b h^2 of Planck with BBN.
+# The CMB (Planck PR4 + ACT DR6 + SPT-3G) enters as a prior on theta*, omega_b
+# and omega_bc that does not assume a neutrino mass. It already contains the
+# omega_b h^2 of Planck, so BBN is not used.
+#
+# The compression of the CMB assumes N_eff = 3.044: do not free Neff with it.
 
 name: LCDM_neutrinos
 model: LCDM_neutrinos
-datasets: [CC, BAO_DESI_DR2, BBN, CMB θ*]
+datasets: [CC, BAO_DESI_DR2, CMB_PR4_ACT_SPT]
 
 params:
   # cosmology

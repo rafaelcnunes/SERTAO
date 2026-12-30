@@ -226,6 +226,10 @@ def _validate(raw, overrides):
         notes.append(f"BBN and {cmb[0]} both contain the Planck omega_b h^2: it is "
                      "counted twice and its error is underestimated. "
                      "Consider removing BBN.")
+    if cmb and params["Neff"] != PLANCK_DEFAULTS["Neff"]:
+        notes.append(f"{cmb[0]} was compressed with N_eff = 3.044: with another "
+                     "value the result is not reliable. To measure N_eff, use the "
+                     "full CMB likelihoods.")
     if "RSD" in datasets and "f" in datasets:
         notes.append("RSD and f are compilations that seem to share measurements "
                      "of the same surveys (e.g. the point at z = 1.40), which "

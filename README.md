@@ -181,7 +181,7 @@ The amplitude of the potential is fixed by H(z=0) = H0, so it is not a free para
 | `DES_Dovekie`| Type Ia Supernovae Dark Energy Survey Supernova Program |
 | `BBN` | Gaussian prior ω_b = 0.02237 ± 0.00015: the Planck 2018 value (arXiv:1807.06209, Table 2), not a measurement of primordial abundances |
 | `CMB θ*` | Compressed CMB likelihood (R, l_a, ω_b), with r_s(z*) computed for each cosmology. Derived with Σm_ν = 0.06 eV: do not use it to constrain Σm_ν |
-| `CMB_PR4_ACT_SPT` | Planck PR4 + ACT DR6 + SPT-3G D1 as a prior on (θ*, ω_b, ω_bc) that does not assume a late-time cosmology (arXiv:2611.33334): use it for Σm_ν, curvature and dark energy. No information on σ8 |
+| `CMB_PR4_ACT_SPT` | Planck PR4 + ACT DR6 + SPT-3G D1 as a prior on (θ*, ω_b, ω_bc) that does not assume a late-time cosmology (arXiv:2611.33334): use it for Σm_ν, curvature and dark energy. It assumes N_eff = 3.044 and has no information on σ8 |
 | `CMB_PR4` | The same with Planck PR4 alone. Only one CMB dataset can be used at a time |
 | `CC` | Cosmic Chronometers|
 | `RSD` | Redshift-Space Distortions |
