@@ -1,0 +1,24 @@
+# Neutrino mass from the CMB (Planck PR4 + ACT DR6 + SPT-3G) and DESI DR2 BAO.
+# The CMB enters as a prior on theta*, omega_b and omega_bc, which does not
+# assume a neutrino mass or a late dark energy. No extra parameter.
+# CMB_PR4 is the same with Planck alone.
+# It already contains the omega_b h^2 of Planck, so BBN is not used.
+
+name: LCDM_neutrinos_cmb_pr4_act_spt
+model: LCDM_neutrinos
+datasets: [CMB_PR4_ACT_SPT, BAO_DESI_DR2]
+
+params:
+  # cosmology
+  H0:         [40, 90]
+  Omega_cdm:  [0.10, 0.50]
+  Omega_b:    [0.02, 0.08]
+  Omega_k:    0.0          # flat
+
+  # neutrinos (sum_m in eV)
+  sum_m:      [0.0, 0.60]
+  nu_masses:  degenerate   # three equal masses
+  Neff:       3.044
+
+sampler: {nlive: 300, dlogz: 0.1}
+output: chains/

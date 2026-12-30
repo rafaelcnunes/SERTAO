@@ -226,6 +226,32 @@ class GenericCosmology:
         """
         return self.sound_horizon(self.drag_redshift())
 
+    def decoupling_redshift(self):
+        """
+        Redshift z* where the optical depth of the photons, without
+        reionization, is 1.
+
+        Fit to CLASS 3.4.1 (HyRec) in the same variables as drag_redshift.
+        """
+        x = np.log(self.omega_b / 0.0224)
+        y = np.log(self._H_grid(np.array([1090.0]))[0] / 1.56e6)
+        n = self.Neff / 3.044 - 1.0
+        return np.exp(6.993739
+                      + x * (-0.028746 + 0.014128*x - 0.031423*y - 0.001210*n)
+                      + y * (0.031438 + 0.015851*y - 0.000053*n)
+                      + 0.001286*n)
+
+    def theta_star(self):
+        """
+        Angle of the sound horizon at decoupling, r_s(z*) / D_M(z*).
+
+        Relative difference from CLASS: < 2e-5 for 0.0202 < omega_b < 0.0245,
+        0.12 < omega_m < 0.16 and N_eff = 3.044; < 3e-5 there for 2 < N_eff < 4.5
+        and sum(m_nu) up to 0.6 eV; ~1e-3 at the edges of the priors.
+        """
+        z = self.decoupling_redshift()
+        return self.sound_horizon(z) / self.DM(z)
+
     def sound_horizon(self, z):
         """
         Comoving sound horizon at z (Mpc):  int_z^inf c_s dz' / H(z').

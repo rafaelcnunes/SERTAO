@@ -371,6 +371,81 @@ def test_hybrid_default_background_has_radiation():
     assert CMBThetaLikelihood().loglike(c)[1] < 6.0
 
 
+# theta* = r_s(z*) / D_M(z*) of CLASS 3.4.1, without reionization, as in the
+# acoustic priors: (omega_b, omega_bc, Neff, h, sum_m), Omega_k, w0, wa
+THETA_STAR = (
+    ((0.022461, 0.140588, 3.0440, 0.6800, 0.06), 0.0, -1.0, 0.0, 1089.6018, 1.0409315e-2),
+    ((0.021475, 0.148973, 3.0440, 0.5307, 0.06), 0.0, -1.0, 0.0, 1091.8122, 1.0063619e-2),
+    ((0.023253, 0.133870, 3.0440, 0.6353, 0.06), 0.0, -1.0, 0.0, 1087.9368, 1.0172227e-2),
+    ((0.022346, 0.141708, 2.9121, 0.8786, 0.60), 0.0, -1.0, 0.0, 1090.0091, 1.1160967e-2),
+    ((0.022408, 0.141672, 2.4024, 0.6623, 0.30), 0.0, -1.0, 0.0, 1089.1862, 1.0655880e-2),
+    ((0.022381, 0.141765, 4.1244, 0.7317, 0.06), 0.0, -1.0, 0.0, 1090.9028, 1.0213922e-2),
+    ((0.022440, 0.141000, 3.0440, 0.6800, 0.06), 0.02, -1.0, 0.0, 1089.6697, 1.0129813e-2),
+    ((0.022440, 0.141000, 3.0440, 0.6800, 0.06), 0.0, -0.5, -1.5, 1089.6687, 1.0515666e-2),
+)
+
+
+def _theta_star_cosmo(point, Omega_k, w0, wa):
+    from theory_models import w0waCDM
+    wb, wbc, Neff, h, sum_m = point
+    q = {"H0": 100 * h, "Omega_cdm": (wbc - wb) / h**2, "Omega_b": wb / h**2,
+         "Neff": Neff, "sum_m": sum_m, "Omega_k": Omega_k, "w0": w0, "wa": wa}
+    return _cosmo(w0waCDM, q, Omega_k=Omega_k, Neff=Neff, omega_nu=sum_m / 93.14), q
+
+
+def test_acoustic_angle_matches_class():
+    """The error in theta* must be small compared with the CMB error, 2.0e-4."""
+    for *x, z_star, theta_star in THETA_STAR:
+        c, _ = _theta_star_cosmo(*x)
+        assert abs(c.decoupling_redshift() - z_star) < 0.06, (x, c.decoupling_redshift())
+        assert abs(c.theta_star() / theta_star - 1) < 0.15 * 2.0e-4, (x, c.theta_star())
+
+
+def test_cmb_acoustic_priors_are_the_published_ones():
+    """Table of arXiv:2611.33334: 100 theta*, omega_b and omega_bc."""
+    from likelihoods.CMB_acoustic import CMBAcousticLikelihood
+    for name, mean, sigma in (
+            ("CMB_PR4_ACT_SPT", (1.04100, 0.022440, 0.1410), (0.00021, 0.000099, 0.0011)),
+            ("CMB_PR4",         (1.04107, 0.022263, 0.1412), (0.00026, 0.000158, 0.0013))):
+        lik = CMBAcousticLikelihood(name, DATA)
+        unit = np.array([100.0, 1.0, 1.0])
+        assert np.allclose(lik.data * unit, mean, rtol=0, atol=(6e-6, 6e-7, 6e-5)), name
+        assert np.allclose(np.sqrt(np.diag(lik.cov)) * unit, sigma, rtol=0.04), name
+        assert np.allclose(lik.cov, lik.cov.T) and np.all(np.linalg.eigvalsh(lik.cov) > 0)
+
+
+def test_cmb_acoustic_chi2_matches_class():
+    """chi2 with theta* of CLASS, through the engine and with free neutrinos."""
+    from SERTAO.engine import LikelihoodEngine
+    from likelihoods.CMB_acoustic import CMBAcousticLikelihood
+    from theory_models import w0waCDM
+    for name in ("CMB_PR4_ACT_SPT", "CMB_PR4"):
+        lik    = CMBAcousticLikelihood(name, DATA)
+        engine = LikelihoodEngine([name], DATA)
+        for *x, _, theta_star in THETA_STAR:
+            c, q = _theta_star_cosmo(*x)
+            d    = np.array([theta_star, x[0][0], x[0][1]]) - lik.data
+            ref  = d @ np.linalg.solve(lik.cov, d)
+            # 0.15 sigma in theta*, propagated to chi2
+            tol  = 0.6 * np.sqrt(ref) + 0.1
+            assert abs(lik.loglike(c)[1] - ref) < tol, (name, x, lik.loglike(c)[1], ref)
+            lnL = engine.log_likelihood(list(q.values()), {k: 0 for k in q}, w0waCDM.H_model)
+            assert np.isclose(-2 * lnL, lik.loglike(c)[1], rtol=1e-10)
+
+
+def test_cmb_datasets_cannot_be_combined():
+    """All of them contain the Planck spectra."""
+    from itertools import combinations
+    from SERTAO.engine import LikelihoodEngine as E
+    for pair in combinations(("CMB θ*", "CMB_PR4", "CMB_PR4_ACT_SPT"), 2):
+        try:
+            E(["CC", *pair], DATA)
+        except ValueError as exc:
+            assert all(d in str(exc) for d in pair) and "Planck" in str(exc), str(exc)
+        else:
+            raise AssertionError(f"{pair} was accepted")
+
+
 def _hybrid(H_of_z=None, **class_params):
     try:
         from SERTAO.hybrid_cosmology import HybridCosmology
@@ -1141,7 +1216,8 @@ def test_every_distance_likelihood_sees_the_curvature():
     from SERTAO.engine import LikelihoodEngine
     from theory_models import LCDM
     for data, extra in (("BAO_DESI_DR2", {}), ("BAO_DESI_DR1", {}), ("BAO_2D", {}),
-                        ("CMB θ*", {}), ("FS_DESI", {"sigma8": 0.81}),
+                        ("CMB θ*", {}), ("CMB_PR4", {}), ("CMB_PR4_ACT_SPT", {}),
+                        ("FS_DESI", {"sigma8": 0.81}),
                         ("Pantheon+", {"M_B": -19.4}), ("Union3", {"Mcal": -18.0}),
                         ("Pantheon+SHOES", {"M_B": -19.4}), ("DES_Dovekie", {})):
         p = {**PLANCK, **extra}

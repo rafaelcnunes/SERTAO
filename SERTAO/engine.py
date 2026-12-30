@@ -18,6 +18,7 @@ from likelihoods.Union3 import Union3Likelihood
 from likelihoods.DES_Dovekie import DESDovekieLikelihood
 from likelihoods.BBN import BBNLikelihood
 from likelihoods.CMBTheta import CMBThetaLikelihood
+from likelihoods.CMB_acoustic import CMBAcousticLikelihood
 from likelihoods.FS_DESI import FSDESILikelihood
 
 
@@ -102,6 +103,10 @@ class LikelihoodEngine:
     ------------------
     "BBN"            Primordial nucleosynthesis prior on omega_b h^2
     "CMB θ*"         Compressed Planck CMB: R, l_a, omega_b h^2
+    "CMB_PR4"        Planck PR4 prior on theta*, omega_b and omega_bc, valid
+                     for free neutrino masses and late dark energy.
+    "CMB_PR4_ACT_SPT" The same with ACT DR6 and SPT-3G D1.
+                     Only one CMB dataset can be used at a time.
     "BAO_DESI_DR1"   DESI DR1 BAO (7 redshift bins)
     "BAO_DESI_DR2"   DESI DR2 BAO (7 redshift bins). Supersedes DR1.
     "BAO_2D"         Angular BAO (2D)
@@ -127,7 +132,7 @@ class LikelihoodEngine:
     """
 
     _KNOWN_DATASETS = {
-        "BBN", "CMB θ*",
+        "BBN", "CMB θ*", "CMB_PR4", "CMB_PR4_ACT_SPT",
         "BAO_DESI_DR1", "BAO_DESI_DR2", "BAO_2D",
         "CC",
         "RSD", "f",
@@ -138,6 +143,7 @@ class LikelihoodEngine:
     # Their theory needs r_d or r_s(z*), hence H(z) in the early universe
     SOUND_HORIZON_DATASETS = {
         "BAO_DESI_DR1", "BAO_DESI_DR2", "BAO_2D", "FS_DESI", "CMB θ*",
+        "CMB_PR4", "CMB_PR4_ACT_SPT",
     }
 
     def __init__(
@@ -156,6 +162,7 @@ class LikelihoodEngine:
 
         self.check_datasets(self.datasets)
         bao = [d for d in self.datasets if d.startswith("BAO_DESI_DR")]
+        cmb = [d for d in self.datasets if d.startswith("CMB_")]
 
         # ── Fixed / default parameters ────────────────────────
         self._given = dict(fixed_params or {})
@@ -167,6 +174,8 @@ class LikelihoodEngine:
         # ── Instantiate likelihoods ───────────────────────────
         self.bbn      = BBNLikelihood()                       if "BBN"           in datasets else None
         self.cmb      = CMBThetaLikelihood()                  if "CMB θ*"        in datasets else None
+        if cmb:
+            self.cmb  = CMBAcousticLikelihood(cmb[0], data_dir)
         self.cc       = CC(data_dir)                          if "CC"            in datasets else None
         self.bao_2d   = BAOAngular(data_dir)                  if "BAO_2D"        in datasets else None
         self.rsd      = RSDFastLikelihood(data_dir)           if "RSD"           in datasets else None
@@ -206,6 +215,11 @@ class LikelihoodEngine:
                              "simultaneously: the FS_DESI data vector already "
                              "includes the DESI DR1 reconstructed BAO. "
                              "Use one of them.")
+        cmb = [d for d in datasets if d.startswith("CMB")]
+        if len(cmb) > 1:
+            raise ValueError(f"{' and '.join(cmb)} cannot be used "
+                             "simultaneously: all of them contain the Planck "
+                             "spectra.")
         sne = [d for d in datasets if d in ("Pantheon+", "Pantheon+SHOES",
                                             "Union3", "DES_Dovekie")]
         if len(sne) > 1:
@@ -400,10 +414,10 @@ class LikelihoodEngine:
             if not _add("BBN", l):
                 return -np.inf
 
-        # 2. CMB θ* 
+        # 2. Compressed CMB
         if self.cmb:
             l, _ = self.cmb.loglike(cosmo)
-            if not _add("CMB θ*", l):
+            if not _add("CMB", l):
                 return -np.inf
 
         # 3. BAO DESI 

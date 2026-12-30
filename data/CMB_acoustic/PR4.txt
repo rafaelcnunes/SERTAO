@@ -1,0 +1,8 @@
+# Planck PR4
+# arXiv:2611.33334, https://github.com/JiangJQ2000/CMBAcousticPrior (PR4.txt)
+# Gaussian in (theta_star, omega_b, omega_bc), omega_bc = omega_b + omega_c
+# row 1: mean; rows 2-4: covariance
+1.0410669409e-02 2.2263013481e-02 1.4123632689e-01
+6.7334086902e-12 1.6129374368e-10 -1.3354827173e-09
+1.6129374368e-10 2.4908525870e-08 -1.1642635725e-07
+-1.3354827173e-09 -1.1642635725e-07 1.6492312836e-06

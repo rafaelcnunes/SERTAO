@@ -4,9 +4,10 @@
 |---|---|---|
 | `desi_dr2.py` | Runs SERTAO on nine cases of Table V of the DESI DR2 paper ([arXiv:2503.14738](https://arxiv.org/abs/2503.14738)) | ~10 min |
 | `w0wa_grid.py` | w0waCDM with BAO, alone and with Pantheon+, on a grid, without a sampler | ~15 s |
+| `cmb_acoustic.py` | The priors of `CMB_PR4_ACT_SPT` and `CMB_PR4` with DESI DR2 on a grid, against [arXiv:2611.33334](https://arxiv.org/abs/2611.33334) | ~10 s |
 | `compare_cobaya.py` | r_d and χ² against Cobaya + CLASS at fixed cosmologies | ~1 min |
 
-The first two need no extra package. `compare_cobaya.py` needs `cobaya`, `classy` and the data that `cobaya-install` downloads (see the top of the file).
+The first three need no extra package. `compare_cobaya.py` needs `cobaya`, `classy` and the data that `cobaya-install` downloads (see the top of the file).
 
 ## DESI DR2, published and reproduced
 
@@ -48,6 +49,19 @@ The largest differences, up to 0.39σ, are in w0waCDM with BAO, alone and with P
 | | wa | −0.17 ± 0.46 | −0.16 ± 0.46 |
 
 **A single run of w0waCDM can be off by 0.3–0.4σ.** These posteriors have long tails cut by the prior, and some runs undersample them. With BAO + Pantheon+, five runs with 250 to 500 live points gave Ωm between 0.297 and 0.305. For results to be published, combine several runs with `mpirun`.
+
+## Acoustic priors of the CMB
+
+w0waCDM with `CMB_PR4_ACT_SPT` (Planck PR4 + ACT DR6 + SPT-3G D1) and DESI DR2, with the priors of [arXiv:2611.33334](https://arxiv.org/abs/2611.33334), integrated on a grid:
+
+| Parameter | Published | Grid | Difference |
+|---|---|---|---|
+| w0 | −0.491 +0.208 −0.242 | −0.515 +0.215 −0.235 | 0.11σ |
+| wa | −1.465 +0.561 −0.721 | −1.392 +0.592 −0.608 | 0.11σ |
+
+In ΛCDM with three equal neutrino masses, the grid gives Σm_ν < 0.123 eV (95%), and a run of `configs/examples/cmb_pr4_act_spt.yaml` gives 0.124 eV. With `CMB_PR4`, the grid gives 0.135 eV.
+
+θ* agrees with CLASS to 3 × 10⁻⁵, 0.15 of its error, for ω_b and ω_bc near the data, 2 < N_eff < 4.5 and Σm_ν up to 0.6 eV.
 
 ## Cobaya + CLASS
 

@@ -1,0 +1,8 @@
+# Planck PR4 + ACT DR6 + SPT-3G D1 (baseline)
+# arXiv:2611.33334, https://github.com/JiangJQ2000/CMBAcousticPrior (baseline.txt)
+# Gaussian in (theta_star, omega_b, omega_bc), omega_bc = omega_b + omega_c
+# row 1: mean; rows 2-4: covariance
+1.0410026356e-02 2.2439634786e-02 1.4097667245e-01
+4.4434276520e-12 4.1749478096e-11 -7.9866044694e-10
+4.1749478096e-11 9.8960247433e-09 -4.2218959988e-08
+-7.9866044694e-10 -4.2218959988e-08 1.2217049940e-06

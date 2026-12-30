@@ -2,7 +2,8 @@
 # Format of this file: see configs/LCDM.yaml.
 #
 # CMB θ* was compressed with sum_m = 0.06 eV: do not quote bounds on sum_m
-# obtained with it. It also shares the omega_b h^2 of Planck with BBN.
+# obtained with it; use CMB_PR4_ACT_SPT for that. It also shares the
+# omega_b h^2 of Planck with BBN.
 
 name: LCDM_neutrinos
 model: LCDM_neutrinos

@@ -225,7 +225,8 @@ def test_model_without_radiation_is_refused_if_the_sound_horizon_is_used():
     try:
         text = _replace("model: LCDM", "model: no_radiation")
         _load(text)                                             # CC and BBN: fine
-        for data in ("BAO_DESI_DR2", "BAO_DESI_DR1", "BAO_2D", "CMB θ*"):
+        for data in ("BAO_DESI_DR2", "BAO_DESI_DR1", "BAO_2D", "CMB θ*",
+                     "CMB_PR4", "CMB_PR4_ACT_SPT"):
             _refused(text.replace("[CC, BBN]", f"[{data}]"), "radiation")
     finally:
         del sys.modules[model.__name__]
@@ -329,8 +330,9 @@ def test_run_with_a_gaussian_prior():
 
 def test_bbn_with_cmb_gives_a_warning():
     assert not _load(BASE).notes
-    notes = _load(_replace("[CC, BBN]", "[CMB θ*, BBN]")).notes
-    assert len(notes) == 1 and "BBN" in notes[0] and "CMB θ*" in notes[0]
+    for cmb in ("CMB θ*", "CMB_PR4", "CMB_PR4_ACT_SPT"):
+        notes = _load(_replace("[CC, BBN]", f"[{cmb}, BBN]")).notes
+        assert len(notes) == 1 and "BBN" in notes[0] and cmb in notes[0], cmb
 
 
 # ================================================================

@@ -2,7 +2,7 @@
 # The smallest possible sum is 0.059 eV (0.099 eV for inverted).
 #
 # CMB θ* was compressed with sum_m = 0.06 eV: do not quote bounds on sum_m
-# obtained with it.
+# obtained with it. Use CMB_PR4_ACT_SPT for that.
 
 name: LCDM_neutrinos_normal
 model: LCDM_neutrinos

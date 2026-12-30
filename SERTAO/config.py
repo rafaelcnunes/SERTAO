@@ -221,8 +221,9 @@ def _validate(raw, overrides):
                           f"Available: {', '.join(METHODS)}")
 
     notes = []
-    if "BBN" in datasets and "CMB θ*" in datasets:
-        notes.append("BBN and CMB θ* both contain the Planck omega_b h^2: it is "
+    cmb = [d for d in datasets if d.startswith("CMB")]
+    if "BBN" in datasets and cmb:
+        notes.append(f"BBN and {cmb[0]} both contain the Planck omega_b h^2: it is "
                      "counted twice and its error is underestimated. "
                      "Consider removing BBN.")
     if "RSD" in datasets and "f" in datasets:

@@ -81,6 +81,7 @@ Every analysis needs `H0`, `Omega_cdm`, `Omega_b`, `Omega_k`, `sum_m` (eV), `nu_
 | `BAO_2D` | — | `bao_2d.yaml` |
 | `CC` | — | `cc.yaml` |
 | `CMB θ*` | — | `cmb.yaml` |
+| `CMB_PR4_ACT_SPT`, `CMB_PR4` | — | `cmb_pr4_act_spt.yaml` |
 | `f` | — | `growth_rate.yaml` |
 | `RSD` | `sigma8` | `rsd.yaml` |
 | `FS_DESI` | `sigma8` | `fs_desi.yaml` |
@@ -143,7 +144,7 @@ def H_model(z, p):
     return p['H0'] * np.sqrt(np.where(H2 > 0.0, H2, np.nan))
 ```
 
-`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos, with the masses given by `sum_m` and `nu_masses`, and is required by BAO, `FS_DESI` and `CMB θ*`: the sound horizon is integrated from H(z), including its early expansion. SERTAO refuses a model without radiation if one of these datasets is used, and a model that ignores `Omega_k` if it is not zero: the distances are curved by the library, but H(z) is the responsibility of the model. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
+`Omega_m` is cold dark matter + baryons. `light_species` adds photons and neutrinos, with the masses given by `sum_m` and `nu_masses`, and is required by BAO, `FS_DESI` and the CMB datasets: the sound horizon is integrated from H(z), including its early expansion. SERTAO refuses a model without radiation if one of these datasets is used, and a model that ignores `Omega_k` if it is not zero: the distances are curved by the library, but H(z) is the responsibility of the model. `H_model` may return `nan` where the model has no solution, and an optional `pre_check(p)` rejects a point before the likelihood when it returns `False`.
 
 Then create `configs/my_model.yaml` with all its parameters and run it:
 
@@ -180,6 +181,8 @@ The amplitude of the potential is fixed by H(z=0) = H0, so it is not a free para
 | `DES_Dovekie`| Type Ia Supernovae Dark Energy Survey Supernova Program |
 | `BBN` | Gaussian prior ω_b = 0.02237 ± 0.00015: the Planck 2018 value (arXiv:1807.06209, Table 2), not a measurement of primordial abundances |
 | `CMB θ*` | Compressed CMB likelihood (R, l_a, ω_b), with r_s(z*) computed for each cosmology. Derived with Σm_ν = 0.06 eV: do not use it to constrain Σm_ν |
+| `CMB_PR4_ACT_SPT` | Planck PR4 + ACT DR6 + SPT-3G D1 as a prior on (θ*, ω_b, ω_bc) that does not assume a late-time cosmology (arXiv:2611.33334): use it for Σm_ν, curvature and dark energy. No information on σ8 |
+| `CMB_PR4` | The same with Planck PR4 alone. Only one CMB dataset can be used at a time |
 | `CC` | Cosmic Chronometers|
 | `RSD` | Redshift-Space Distortions |
 | `f` | Linear growth rate f(z) |
@@ -245,7 +248,7 @@ Derived parameters are added to the chains, ready to be plotted:
 | `Omega_m` | Ω_cdm + Ω_b, without neutrinos | always |
 | `omega_b` | Ω_b h² | always |
 | `S8` | σ8 (Ω_m/0.3)^0.5 | `sigma8` is sampled |
-| `rd` | sound horizon at the drag epoch, in Mpc | BAO, `FS_DESI` or `CMB θ*` is used |
+| `rd` | sound horizon at the drag epoch, in Mpc | BAO, `FS_DESI` or a CMB dataset is used |
 
 ---
 
@@ -312,6 +315,7 @@ Expected output:
 ```bash
 python validation/desi_dr2.py                  # Table V of arXiv:2503.14738, ~10 min
 python validation/w0wa_grid.py                 # w0waCDM on a grid, ~15 s
+python validation/cmb_acoustic.py              # CMB_PR4_ACT_SPT + DESI DR2 on a grid, ~10 s
 python validation/compare_cobaya.py PACKAGES   # needs cobaya and classy
 ```
 
