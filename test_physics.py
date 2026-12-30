@@ -562,6 +562,53 @@ def test_shapefit_is_unity_at_its_fiducial():
     assert np.max(np.abs(fs._DV_fid / fs._RD_FID / ref - 1)) < 3e-3
 
 
+def test_shapefit_alcock_paczynski_is_DH_over_DM():
+    """q_ap = q_par/q_per = (DH/DM)/(DH/DM)_fid, as in desilike: it does not depend
+    on H0 or r_d. Far from the fiducial, where a wrong ratio is not 1."""
+    from likelihoods.FS_DESI import FSDESILikelihood
+    from theory_models import LCDM
+
+    fs  = FSDESILikelihood(DATA)
+    fid = fs.fiducial_cosmology()
+    z   = fs.z_eff
+
+    def theory(H0, Omega_cdm):
+        c = _cosmo(LCDM, {**PLANCK, "H0": H0, "Omega_cdm": Omega_cdm, "sigma8": 0.81})
+        return c, fs.get_theory_vector(c).reshape(-1, 4)
+
+    for H0, Omega_cdm in ((60.0, 0.20), (75.0, 0.26), (67.0, 0.35)):
+        c, t = theory(H0, Omega_cdm)
+        s    = c.rd_sound_horizon() / fid.rd_sound_horizon()
+        par, per = c.DH(z) / fid.DH(z) / s, c.DM(z) / fid.DM(z) / s
+        assert np.allclose(t[:, 0], (par * per**2)**(1/3), rtol=1e-6)
+        assert np.allclose(t[:, 1], par / per, rtol=1e-6), (H0, Omega_cdm)
+    assert np.allclose(theory(60.0, 0.25)[1][:, 1], theory(80.0, 0.25)[1][:, 1], rtol=2e-3)
+
+
+def test_shapefit_distances_agree_with_the_bao_of_the_same_release():
+    """The definitions of q_iso and q_ap are those of the data: the DM/r_d and DH/r_d
+    of the DESI DR1 BAO, from the same galaxies, give the measured values."""
+    from likelihoods.BAO_DESI import DESIBAOLikelihood
+    from likelihoods.FS_DESI import FSDESILikelihood
+
+    fs, bao = FSDESILikelihood(DATA), DESIBAOLikelihood("DR1", DATA)
+    fid     = fs.fiducial_cosmology()
+    rd      = fid.rd_sound_horizon()
+    data, n = fs.data.reshape(-1, 4), 0
+    for i, z in enumerate(fs.z_eff):
+        near = {str(q): v for q, v, zb in zip(bao.quantity, bao.data, bao.z)
+                if abs(zb - z) < 0.02}
+        if "DM" not in near:
+            continue
+        ratio = (near["DH"] / near["DM"]) / (fid.DH(z) / fid.DM(z))
+        iso   = ((near["DM"]**2 * near["DH"])
+                 / (fid.DM(z)**2 * fid.DH(z) / rd**3))**(1/3)
+        assert abs(data[i, 0] - iso) < 0.015, (z, data[i, 0], iso)
+        assert abs(data[i, 1] - ratio) < 0.05, (z, data[i, 1], ratio)
+        n += 1
+    assert n == 4
+
+
 def test_shapefit_slope_and_amplitude_match_class():
     """
     dm = m - m_fid and df = f sqrt(A_p) / fid, with the model at k_p/s and

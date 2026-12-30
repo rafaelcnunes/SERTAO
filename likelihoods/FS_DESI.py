@@ -17,7 +17,7 @@
 #            = [DV(z) / DV_fid(z)] * (rd_fid / rd)
 #
 #   qap(z)   = q_par / q_per
-#            = [DH_fid(z) * DM_fid(z)] / [DH(z) * DM(z)]
+#            = [DH(z) / DM(z)] / [DH_fid(z) / DM_fid(z)]
 #            (rd cancels — qap is independent of rd)
 #
 #   df(z)    = [f sqrt(A_p)](z) / [f sqrt(A_p)]_fid(z)
@@ -199,7 +199,7 @@ class FSDESILikelihood:
 
         theory = np.empty((self.n_tracer, self.n_per))
         theory[:, 0] = DV / self._DV_fid / s
-        theory[:, 1] = self._DH_fid * self._DM_fid / (DH * DM)
+        theory[:, 1] = (DH / DM) / (self._DH_fid / self._DM_fid)
         theory[:, 2] = cosmo.fsigma8(self.z_eff) * amp / self._f_amp_fid
         theory[:, 3] = m - self._m_fid
         return theory.ravel()
