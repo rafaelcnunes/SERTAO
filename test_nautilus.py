@@ -225,8 +225,9 @@ def test_finished_run_can_be_refined():
         assert "resuming" in b["stdout"] and 1 / np.sum(b["weights"]**2) >= 2000
         rows = set(map(tuple, b["samples"]))
         assert all(tuple(x) in rows for x in a["samples"])
-        c = _run(out, n_eff=2000, discard_exploration=False)
-        assert len(c["samples"]) > len(b["samples"])
+        c = _run(out, n_eff=2000, discard_exploration=False, run_config="with exploration")
+        assert len(c["samples"]) > len(b["samples"]) and c["results"].n_like == b["results"].n_like
+        assert _files(out)["T.config.yaml"] == b"with exploration"     # the chains changed
         d = _run(out, n_eff=2000)
         assert d["logZ"] == b["logZ"]
 

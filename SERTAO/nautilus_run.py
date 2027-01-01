@@ -69,7 +69,8 @@ class NautilusRun:
                 diffs.append(f"f_live: the exploration is finished (f_live = {old['f_live']}) "
                              f"and cannot be refined to {o['f_live']}")
             s.discard_exploration = o["discard_exploration"]
-            self.finished = bool(np.all(s.shell_n >= 1) and s.n_eff >= o["n_eff"])
+            self.finished = bool(np.all(s.shell_n >= 1) and s.n_eff >= o["n_eff"]
+                                 and old["discard_exploration"] == o["discard_exploration"])
         return diffs
 
     def save(self, path):
@@ -86,6 +87,7 @@ class NautilusRun:
                 "priors":   self._prior.signature(),
                 "datasets": list(self._likelihood._engine.datasets),
                 "nlive":    self._options["nlive"],
+                "discard_exploration": self._options["discard_exploration"],
                 "f_live":   self._f_live if self.sampler.explored else self._options["f_live"]})
         os.replace(new, path)
 

@@ -111,6 +111,36 @@ The complete configuration, with the code version, is saved with the chains as `
 
 ---
 
+## Choosing the Sampler
+
+Both samplers give the posterior and the evidence, accept any model and dataset, and write the same files. Choose in the YAML file or, for any file, with `--sampler`:
+
+```yaml
+sampler: {name: dynesty, nlive: 300, dlogz: 0.1, method: rwalk}    # the default
+sampler: {name: nautilus, nlive: 2000, n_eff: 10000}
+```
+
+```bash
+python run.py configs/LCDM.yaml --pool 8 --sampler nautilus
+```
+
+| | `dynesty` (default) | `nautilus` |
+|---|---|---|
+| Method | nested sampling | importance nested sampling with neural networks |
+| Effective samples of one run | ~1,500 | 10,000 (`n_eff`) |
+| Error of log Z of one run | 0.2–0.3 | 0.01 |
+| Time | the shortest | 2–5 times longer |
+| Nine cases of DESI DR2, one run each | within 0.39σ of the paper | within 0.06σ |
+| Use it for | quick runs, tests, one sampled parameter | results to be published, evidences, long tails (w0wa) |
+
+With `dynesty`, `method` is `rwalk` or `unif`. In a few dimensions `unif` needs ~3 times fewer likelihood evaluations; above ~8 parameters use `rwalk`.
+
+With `nautilus`, the run stops when the posterior has `n_eff` effective samples (this is not the N_eff of the neutrinos). Do not use less than 1000 live points for results. There are two more options, `f_live: 0.01` and `discard_exploration: true`: the points of its first phase are not used, because they can bias log Z (by −0.04, three times its error, in a test with 500 live points and an exact answer). A finished run can be continued with a larger `n_eff`.
+
+If `--sampler` is not the sampler of the file, the options in the file are not used, and the others have their default values.
+
+---
+
 ## Available Models
 
 | Model | Parameters | Configuration |

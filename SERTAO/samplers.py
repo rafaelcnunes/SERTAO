@@ -15,8 +15,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# The defaults of Nautilus are its own, except for discard_exploration: with the
-# points of the exploration, log Z has a bias of a few times its error.
+# The defaults of Nautilus are its own, except for discard_exploration: the points
+# of the exploration can bias log Z. In a 5D Gaussian with 500 live points it was
+# -0.040 with them and -0.004 without them, for an error of 0.014.
 OPTIONS = {
     "dynesty":  {"nlive": 300, "dlogz": 0.1, "method": "rwalk"},
     "nautilus": {"nlive": 2000, "n_eff": 10000, "f_live": 0.01,

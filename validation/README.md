@@ -2,42 +2,43 @@
 
 | Script | What it does | Time |
 |---|---|---|
-| `desi_dr2.py` | Runs SERTAO on nine cases of Table V of the DESI DR2 paper ([arXiv:2503.14738](https://arxiv.org/abs/2503.14738)) | ~10 min |
+| `desi_dr2.py` | Runs SERTAO on nine cases of Table V of the DESI DR2 paper ([arXiv:2503.14738](https://arxiv.org/abs/2503.14738)), with dynesty or with `--sampler nautilus` | ~10 min |
+| `samplers.py` | The same analysis with dynesty and with Nautilus, for six files of `configs/` | ~10 min |
 | `w0wa_grid.py` | w0waCDM with BAO, alone and with Pantheon+, on a grid, without a sampler | ~15 s |
 | `cmb_acoustic.py` | The priors of `CMB_PR4_ACT_SPT` and `CMB_PR4` with DESI DR2 on a grid, against [arXiv:2611.33334](https://arxiv.org/abs/2611.33334) | ~10 s |
 | `compare_cobaya.py` | r_d and χ² against Cobaya + CLASS at fixed cosmologies | ~1 min |
 
-The first three need no extra package. `compare_cobaya.py` needs `cobaya`, `classy` and the data that `cobaya-install` downloads (see the top of the file).
+The first four need no extra package. `compare_cobaya.py` needs `cobaya`, `classy` and the data that `cobaya-install` downloads (see the top of the file).
 
 ## DESI DR2, published and reproduced
 
-Priors of the paper: uniform in Ωm, h·r_d, Ωk, w0 and wa, with w0 + wa < 0. Here Ωm includes neutrinos, and BBN is ω_b = 0.02218 ± 0.00055, which is not the *Planck* value of the `BBN` dataset. Means and 68% limits, with 500 live points:
+Priors of the paper: uniform in Ωm, h·r_d, Ωk, w0 and wa, with w0 + wa < 0. Here Ωm includes neutrinos, and BBN is ω_b = 0.02218 ± 0.00055, which is not the *Planck* value of the `BBN` dataset. Means and 68% limits of one run, with 500 live points with dynesty and 2000 with Nautilus:
 
-| Model, data | Parameter | DESI DR2 | SERTAO |
-|---|---|---|---|
-| ΛCDM, BAO | Ωm | 0.2975 ± 0.0086 | 0.2975 ± 0.0086 |
-| | h·r_d [Mpc] | 101.54 ± 0.73 | 101.50 ± 0.72 |
-| ΛCDM, BAO + BBN | Ωm | 0.2977 ± 0.0086 | 0.2979 ± 0.0085 |
-| | H0 | 68.51 ± 0.58 | 68.53 ± 0.59 |
-| ΛCDM + Ωk, BAO | Ωm | 0.293 ± 0.012 | 0.292 ± 0.012 |
-| | Ωk | 0.025 ± 0.041 | 0.028 ± 0.042 |
-| wCDM, BAO | Ωm | 0.2969 ± 0.0089 | 0.2970 ± 0.0094 |
-| | w | −0.916 ± 0.078 | −0.919 ± 0.081 |
-| wCDM, BAO + Pantheon+ | Ωm | 0.2976 ± 0.0087 | 0.2971 ± 0.0086 |
-| | w | −0.914 ± 0.040 | −0.912 ± 0.040 |
-| wCDM, BAO + Union3 | Ωm | 0.2973 ± 0.0091 | 0.2974 ± 0.0085 |
-| | w | −0.866 ± 0.052 | −0.866 ± 0.050 |
-| w0waCDM, BAO | Ωm | 0.352 +0.041 −0.018 | 0.359 +0.036 −0.018 |
-| | w0 | −0.48 +0.35 −0.17 | −0.42 +0.30 −0.15 |
-| | wa | < −1.34 | < −1.57 |
-| w0waCDM, BAO + Pantheon+ | Ωm | 0.298 +0.025 −0.011 | 0.305 +0.018 −0.012 |
-| | w0 | −0.888 +0.055 −0.064 | −0.881 +0.055 −0.064 |
-| | wa | −0.17 ± 0.46 | −0.28 ± 0.41 |
-| w0waCDM, BAO + Union3 | Ωm | 0.328 +0.019 −0.014 | 0.328 +0.019 −0.015 |
-| | w0 | −0.70 ± 0.11 | −0.70 ± 0.11 |
-| | wa | −0.99 ± 0.57 | −0.98 ± 0.57 |
+| Model, data | Parameter | DESI DR2 | dynesty | Nautilus |
+|---|---|---|---|---|
+| ΛCDM, BAO | Ωm | 0.2975 ± 0.0086 | 0.2975 ± 0.0086 | 0.2977 ± 0.0086 |
+| | h·r_d [Mpc] | 101.54 ± 0.73 | 101.50 ± 0.72 | 101.5 ± 0.73 |
+| ΛCDM, BAO + BBN | Ωm | 0.2977 ± 0.0086 | 0.2979 ± 0.0085 | 0.2978 ± 0.0085 |
+| | H0 | 68.51 ± 0.58 | 68.53 ± 0.59 | 68.53 ± 0.59 |
+| ΛCDM + Ωk, BAO | Ωm | 0.293 ± 0.012 | 0.292 ± 0.012 | 0.293 ± 0.012 |
+| | Ωk | 0.025 ± 0.041 | 0.028 ± 0.042 | 0.025 ± 0.041 |
+| wCDM, BAO | Ωm | 0.2969 ± 0.0089 | 0.2970 ± 0.0094 | 0.2969 ± 0.0089 |
+| | w | −0.916 ± 0.078 | −0.919 ± 0.081 | −0.916 ± 0.078 |
+| wCDM, BAO + Pantheon+ | Ωm | 0.2976 ± 0.0087 | 0.2971 ± 0.0086 | 0.2974 ± 0.0085 |
+| | w | −0.914 ± 0.040 | −0.912 ± 0.040 | −0.913 ± 0.040 |
+| wCDM, BAO + Union3 | Ωm | 0.2973 ± 0.0091 | 0.2974 ± 0.0085 | 0.2974 ± 0.0090 |
+| | w | −0.866 ± 0.052 | −0.866 ± 0.050 | −0.866 ± 0.050 |
+| w0waCDM, BAO | Ωm | 0.352 +0.041 −0.018 | 0.359 +0.036 −0.018 | 0.353 +0.040 −0.020 |
+| | w0 | −0.48 +0.35 −0.17 | −0.42 +0.30 −0.15 | −0.47 +0.34 −0.17 |
+| | wa | < −1.34 | < −1.57 | < −1.33 |
+| w0waCDM, BAO + Pantheon+ | Ωm | 0.298 +0.025 −0.011 | 0.305 +0.018 −0.012 | 0.299 +0.024 −0.011 |
+| | w0 | −0.888 +0.055 −0.064 | −0.881 +0.055 −0.064 | −0.888 +0.055 −0.064 |
+| | wa | −0.17 ± 0.46 | −0.28 ± 0.41 | −0.17 ± 0.46 |
+| w0waCDM, BAO + Union3 | Ωm | 0.328 +0.019 −0.014 | 0.328 +0.019 −0.015 | 0.329 +0.020 −0.014 |
+| | w0 | −0.70 ± 0.11 | −0.70 ± 0.11 | −0.70 ± 0.11 |
+| | wa | −0.99 ± 0.57 | −0.98 ± 0.57 | −1.00 ± 0.56 |
 
-The largest differences, up to 0.39σ, are in w0waCDM with BAO, alone and with Pantheon+. They are sampling noise: on a grid (`w0wa_grid.py`), the same posteriors agree with the paper within 0.04σ.
+**Nautilus differs from the paper by at most 0.06σ.** With dynesty the largest differences, up to 0.39σ, are in w0waCDM with BAO, alone and with Pantheon+. They are sampling noise: on a grid (`w0wa_grid.py`), the same posteriors agree with the paper within 0.04σ.
 
 | Data | Parameter | DESI DR2 | Grid |
 |---|---|---|---|
@@ -48,7 +49,7 @@ The largest differences, up to 0.39σ, are in w0waCDM with BAO, alone and with P
 | | w0 | −0.888 | −0.888 |
 | | wa | −0.17 ± 0.46 | −0.16 ± 0.46 |
 
-**A single run of w0waCDM can be off by 0.3–0.4σ.** These posteriors have long tails cut by the prior, and some runs undersample them. With BAO + Pantheon+, five runs with 250 to 500 live points gave Ωm between 0.297 and 0.305. For results to be published, combine several runs with `mpirun`.
+**With dynesty, a single run of w0waCDM can be off by 0.3–0.4σ.** These posteriors have long tails cut by the prior, and some runs undersample them. With BAO + Pantheon+, five runs with 250 to 500 live points gave Ωm between 0.297 and 0.305. For results to be published, use Nautilus, or combine several runs with `mpirun`.
 
 ## Acoustic priors of the CMB
 
