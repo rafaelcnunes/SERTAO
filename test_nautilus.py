@@ -322,6 +322,22 @@ def test_interrupted_run_gives_the_same_result():
         NautilusRun.SAVE, NautilusRun.STEP = wait
 
 
+def test_a_row_can_be_printed_at_any_moment():
+    """When the exploration ends there are no samples, and so no log Z yet."""
+    step, NautilusRun.STEP = NautilusRun.STEP, 0.005      # a row after each batch
+    try:
+        with tempfile.TemporaryDirectory() as out:
+            run, text = _nautilus(_engine(), seed=2), io.StringIO()
+            run.run(os.path.join(out, "a.h5"), out=text, interval=0.0)
+    finally:
+        NautilusRun.STEP = step
+    rows = [l.split() for l in text.getvalue().splitlines()[3:]]
+    assert {r[0] for r in rows} == {"explore", "sample"} and len({len(r) for r in rows}) == 1
+    first = next(r for r in rows if r[0] == "sample")
+    assert first[-3:] == ["-", "-", "0"], first           # log Z, f_live and N_eff
+    assert float(rows[-1][-1]) >= 500
+
+
 def test_failure_while_saving_keeps_the_previous_checkpoint():
     """Nautilus deletes the file before writing the new one."""
     with tempfile.TemporaryDirectory() as out:

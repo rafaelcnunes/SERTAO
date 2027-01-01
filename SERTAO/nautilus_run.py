@@ -179,7 +179,9 @@ class _Table:
         x     = self._prior(sampler.points[shell][best].copy())
         row   = f"{'sample' if sampler.explored else 'explore':>8}  {sampler.n_like:>9,}  "
         row  += "  ".join(f"{v:>{self.WIDTH}.4f}" for v in x)
-        row  += f"  {-2 * sampler.log_l[shell][best]:>9.3f}  {sampler.log_z:>9.4f}  "
+        row  += f"  {-2 * sampler.log_l[shell][best]:>9.3f}  "
+        logZ  = sampler.log_z                    # None when the exploration has just ended
+        row  += f"{'-':>9}  " if logZ is None else f"{logZ:>9.4f}  "
         row  += (f"{'-':>6}" if sampler.explored else f"{sampler.f_live:>6.3f}")
         self._write(row + f"  {sampler.n_eff:>6.0f}")
 
