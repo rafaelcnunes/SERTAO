@@ -27,8 +27,6 @@ import time
 import warnings
 from datetime import datetime
 
-from dynesty.utils import merge_runs
-
 from SERTAO.nautilus_run import NautilusRun
 from SERTAO.priors import Gaussian, Prior, limits
 from SERTAO.samplers import (CHECKPOINTS, METHODS, CheckpointMismatch, Result,
@@ -319,13 +317,6 @@ def _leftover_chains(output_dir, name, size):
     return [m.group(0) for m in found if m and int(m.group(1)) > size]
 
 
-def _combined_evidence(results):
-    """(logZ, error) of independent runs merged into a single one."""
-    if len(results) > 1:
-        results = [merge_runs(results, print_progress=False)]
-    return float(results[0].logz[-1]), float(results[0].logzerr[-1])
-
-
 class _DynestyRun:
     """One run of dynesty. NautilusRun has the same interface."""
 
@@ -392,11 +383,20 @@ class _DynestyRun:
         return Result(samples=res.samples, weights=weights, loglikes=res.logl,
                       logZ=float(res.logz[-1]), logZerr=float(res.logzerr[-1]),
                       calls=int(np.sum(res.ncall)), n_eff=effective_samples(weights),
-                      niter=int(res.niter), dynesty=res)
+                      niter=int(res.niter))
 
     @staticmethod
     def combine(results):
-        return _combined_evidence([r.dynesty for r in results])
+        """
+        (logZ, error) of independent runs: the mean. merge_runs of dynesty forgets
+        the volume of the prior without a solution: log Z is 0.2 too high if it is
+        80% of the prior, and 1.5 or more if it is 95%.
+        """
+        logZ  = np.array([r.logZ for r in results])
+        error = np.mean([r.logZerr**2 for r in results])**0.5
+        if len(results) > 1:
+            error = max(error, logZ.std(ddof=1)) / len(results)**0.5
+        return float(logZ.mean()), float(error)
 
 
 _RUNS = {"dynesty": _DynestyRun, "nautilus": NautilusRun}

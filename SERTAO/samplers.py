@@ -132,7 +132,6 @@ class Result:
     calls:    int              # evaluations of the likelihood
     n_eff:    float            # effective number of samples
     niter:    int = None       # dynesty only
-    dynesty:  object = None    # its results, to combine independent runs
 
 
 def effective_samples(weights):

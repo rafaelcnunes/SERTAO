@@ -16,7 +16,9 @@ import os
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
+import dynesty
 import numpy as np
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +27,7 @@ sys.path.insert(0, ROOT)
 from SERTAO import MCMC
 from SERTAO.engine import LikelihoodEngine
 from SERTAO.priors import Gaussian, Prior
+from SERTAO.samplers import sampler_options
 from theory_models.LCDM import H_model
 
 PRIORS = {"H0": (60.0, 80.0), "Omega_b": (0.03, 0.07)}
@@ -168,11 +171,28 @@ def test_independent_runs_are_combined():
     with tempfile.TemporaryDirectory() as out:
         for _ in range(4):
             runs.append(_run(out, H=H_partial, nlive=60, dlogz=0.1, resume=False))
-    res = [r["results"] for r in runs]
-    logz, err = MCMC._combined_evidence(res)
-    assert MCMC._combined_evidence(res[:1]) == (runs[0]["logZ"], runs[0]["logZerr"])
+    res = [SimpleNamespace(logZ=r["logZ"], logZerr=r["logZerr"]) for r in runs]
+    logz, err = MCMC._DynestyRun.combine(res)
+    assert MCMC._DynestyRun.combine(res[:1]) == (runs[0]["logZ"], runs[0]["logZerr"])
     assert abs(logz - (-8.0238)) < 4 * err       # exact value, by quadrature
-    assert abs(err / (runs[0]["logZerr"] / 2) - 1) < 0.2
+    assert runs[0]["logZerr"] / 2 * 0.8 < err < runs[0]["logZerr"] * 1.2
+
+
+def test_combined_evidence_with_most_of_the_prior_rejected():
+    """merge_runs of dynesty gives log Z + 2.3 here: it forgets the rejected volume."""
+    wall, centre, sigma = 0.95, np.array([0.975, 0.5]), np.array([0.0025, 0.05])
+    exact = np.log(2 * np.pi) + np.log(sigma).sum()
+    def log_likelihood(x):
+        return -np.inf if x[0] < wall else -0.5 * np.sum(((x - centre) / sigma)**2)
+    runs = []
+    for seed in range(6):
+        run = MCMC._DynestyRun(None, None, None, None, sampler_options({}))
+        run.sampler = dynesty.NestedSampler(log_likelihood, lambda u: u, 2, nlive=200,
+                                            rstate=np.random.default_rng(seed))
+        run.sampler.run_nested(dlogz=0.1, print_progress=False)
+        runs.append(run.result())
+    logZ, error = MCMC._DynestyRun.combine(runs)
+    assert 0.03 < error < 0.2 and abs(logZ - exact) < 4 * error, (logZ - exact, error)
 
 
 def test_mpi_reports_the_combined_evidence():
