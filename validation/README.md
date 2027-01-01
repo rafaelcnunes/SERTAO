@@ -51,6 +51,21 @@ Priors of the paper: uniform in Ωm, h·r_d, Ωk, w0 and wa, with w0 + wa < 0. H
 
 **With dynesty, a single run of w0waCDM can be off by 0.3–0.4σ.** These posteriors have long tails cut by the prior, and some runs undersample them. With BAO + Pantheon+, five runs with 250 to 500 live points gave Ωm between 0.297 and 0.305. For results to be published, use Nautilus, or combine several runs with `mpirun`.
 
+## The two samplers
+
+`samplers.py` runs the same files with dynesty (500 live points) and Nautilus (defaults). The last column is the largest difference of a parameter, in units of its error:
+
+| File in `configs/` | Sampled parameters | log Z, dynesty | log Z, Nautilus | Largest difference |
+|---|---|---|---|---|
+| `LCDM` | 3 | −838.20 ± 0.17 | −838.379 ± 0.010 | 0.02σ |
+| `LCDM_neutrinos` | 4 | −26.96 ± 0.22 | −26.790 ± 0.010 | 0.05σ |
+| `scalar_field_run` | 5 | −15.51 ± 0.17 | −15.822 ± 0.010 | 0.07σ |
+| `examples/curvature` | 4 | −25.52 ± 0.24 | −25.384 ± 0.010 | 0.05σ |
+| `examples/rsd` | 4 | −22.49 ± 0.19 | −22.499 ± 0.010 | 0.02σ |
+| `examples/fs_desi` | 4 | −24.40 ± 0.18 | −24.320 ± 0.010 | 0.05σ |
+
+The effective samples of one run were 2,300 to 2,700 with dynesty and 10,000 with Nautilus, which took 1.2 to 1.9 times longer. `test_nautilus.py` compares the evidence and the posterior of Nautilus with exact values.
+
 ## Acoustic priors of the CMB
 
 w0waCDM with `CMB_PR4_ACT_SPT` (Planck PR4 + ACT DR6 + SPT-3G D1) and DESI DR2, with the priors of [arXiv:2611.33334](https://arxiv.org/abs/2611.33334), integrated on a grid:
