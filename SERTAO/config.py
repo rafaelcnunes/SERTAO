@@ -12,7 +12,7 @@ Run configuration in YAML.
       sum_m:     0.06
       nu_masses: single                # or degenerate, normal, inverted
       Neff:      3.044
-    sampler: {nlive: 300, dlogz: 0.1}  # optional; method: rwalk or unif
+    sampler: {nlive: 300, dlogz: 0.1}  # optional; or {name: nautilus}
     output: chains/                    # optional
     compress_sne: true                 # optional; false = full covariance
 
@@ -35,16 +35,15 @@ import yaml
 
 from SERTAO.cosmology import GenericCosmology
 from SERTAO.engine import PLANCK_DEFAULTS, LikelihoodEngine
-from SERTAO.MCMC import METHODS
 from SERTAO.neutrinos import MASS_CONFIGS, minimum_sum
 from SERTAO.priors import Gaussian, extremes, is_prior
+from SERTAO.samplers import sampler_options
 
 ROOT       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT, "theory_models")
 
 _KEYS    = ("name", "model", "datasets", "params", "sampler", "output",
             "compress_sne")
-_SAMPLER = {"nlive": 300, "dlogz": 0.1, "method": "rwalk"}
 _OUTPUT  = "chains"
 _GAUSSIAN = ("mean", "sigma", "min", "max")
 
@@ -79,10 +78,8 @@ class RunConfig:
     model:    str
     datasets: list
     params:   dict            # {name: (min, max) or Gaussian if sampled, or value}
-    nlive:    int
-    dlogz:    float
+    sampler:  dict            # name and options, see samplers.py
     output:   str
-    method:   str = "rwalk"
     compress_sne: bool = True
     notes:    list = field(default_factory=list)     # warnings for the user
 
@@ -99,8 +96,7 @@ class RunConfig:
         body = {
             "name": self.name, "model": self.model, "datasets": self.datasets,
             "params": {k: _to_yaml(v) for k, v in self.params.items()},
-            "sampler": {"nlive": self.nlive, "dlogz": self.dlogz,
-                        "method": self.method},
+            "sampler": self.sampler,
             "output": self.output,
             "compress_sne": self.compress_sne,
         }
@@ -115,7 +111,8 @@ def load_config(path, **overrides):
     """
     Read and validate a configuration file.
 
-    overrides : nlive, dlogz, output; replace the values of the file if not None
+    overrides : sampler (its name), nlive, dlogz, n_eff, output; replace the
+                values of the file if not None
     """
     raw = _read(path)
     try:
@@ -205,22 +202,9 @@ def _validate(raw, overrides):
     params = _params(raw["params"], str(raw["model"]), model, datasets)
     _check_model_accepts(str(raw["model"]), model, params, datasets)
 
-    sampler = raw.get("sampler") or {}
-    if not isinstance(sampler, dict):
-        raise ConfigError("sampler: expected e.g. {nlive: 300, dlogz: 0.1}")
-    _check_keys(sampler, _SAMPLER, "sampler: ")
-    sampler = {**_SAMPLER, **sampler,
-               **{k: v for k, v in overrides.items() if k in _SAMPLER}}
-    nlive, dlogz = (_number(sampler[k], f"sampler: {k}") for k in ("nlive", "dlogz"))
-    if nlive != int(nlive) or nlive < 1:
-        raise ConfigError(f"sampler: nlive must be a positive integer, got {nlive}")
-    if dlogz <= 0:
-        raise ConfigError(f"sampler: dlogz must be > 0, got {dlogz}")
-    if sampler["method"] not in METHODS:
-        raise ConfigError(f"sampler: unknown method {sampler['method']!r}. "
-                          f"Available: {', '.join(METHODS)}")
-
-    notes = []
+    notes   = []
+    sampler = _sampler(raw.get("sampler") or {}, overrides,
+                       sum(map(is_prior, params.values())), notes)
     cmb = [d for d in datasets if d.startswith("CMB")]
     if "BBN" in datasets and cmb:
         notes.append(f"BBN and {cmb[0]} both contain the Planck omega_b h^2: it is "
@@ -240,9 +224,26 @@ def _validate(raw, overrides):
         raise ConfigError(f"compress_sne: expected true or false, got {compress!r}")
 
     output = str(overrides.get("output", raw.get("output") or _OUTPUT))
-    return RunConfig(name, str(raw["model"]), datasets, params, int(nlive), dlogz,
-                     os.path.normpath(output), str(sampler["method"]), compress,
-                     notes)
+    return RunConfig(name, str(raw["model"]), datasets, params, sampler,
+                     os.path.normpath(output), compress, notes)
+
+
+def _sampler(given, overrides, n_params, notes):
+    """Name and options of the sampler, from the file and the command line."""
+    if not isinstance(given, dict):
+        raise ConfigError("sampler: expected e.g. {nlive: 300, dlogz: 0.1}")
+    name, old = overrides.get("sampler"), str(given.get("name", "dynesty"))
+    if name is not None and name != old:
+        if set(given) - {"name"}:
+            notes.append(f"the file has the options of {old} in sampler: they are not used "
+                         f"with {name}, which has its defaults")
+        given = {"name": name}
+    given = {**given, **{k: overrides[k] for k in ("nlive", "dlogz", "n_eff")
+                         if k in overrides}}
+    try:
+        return sampler_options(given, n_params)
+    except ValueError as exc:
+        raise ConfigError(f"sampler: {exc}") from None
 
 
 def _params(raw, model_name, model, datasets):

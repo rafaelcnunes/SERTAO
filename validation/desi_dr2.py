@@ -4,6 +4,7 @@ Reproduces the DESI DR2 constraints of Table V of arXiv:2503.14738.
     python validation/desi_dr2.py                 # all cases, ~10 min with 8 cores
     python validation/desi_dr2.py --list
     python validation/desi_dr2.py w0wa_desi_pp    # one case
+    python validation/desi_dr2.py --sampler nautilus     # ~15 min
 
 The setup is the one of the paper: uniform priors on Omega_m, h r_d, Omega_k,
 w0 and wa, the condition w0 + wa < 0, one neutrino of 0.06 eV included in
@@ -71,7 +72,7 @@ def matter_domination(p):
     return p.get("w0", -1.0) + p.get("wa", 0.0) < 0.0
 
 
-def run(name, nlive=500, pool=8):
+def run(name, nlive=None, pool=8, sampler="dynesty"):
     """GetDist samples of one case, with the parameters of the paper."""
     from getdist import MCSamples
     model, datasets, extra, _ = CASES[name]
@@ -85,9 +86,10 @@ def run(name, nlive=500, pool=8):
         engine.bbn = BBNLikelihood(0.02218, 0.00055)
     with tempfile.TemporaryDirectory() as out, \
             contextlib.redirect_stdout(io.StringIO()):
-        r = run_mcmc(engine, H_model, priors, name, datasets, nlive=nlive,
-                     dlogz=0.05, output_dir=out, pool=pool,
-                     pre_check=matter_domination)
+        options = {"nlive": nlive or 500, "dlogz": 0.05} if sampler == "dynesty" else {
+            "nlive": nlive}
+        r = run_mcmc(engine, H_model, priors, name, datasets, output_dir=out, pool=pool,
+                     pre_check=matter_domination, sampler=sampler, **options)
 
     keep = r["weights"] > 1e-12 * r["weights"].max()
     x, w = r["samples"][keep], r["weights"][keep]
@@ -136,7 +138,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("cases", nargs="*", help="default: all")
     parser.add_argument("--list", action="store_true", help="show the cases")
-    parser.add_argument("--nlive", type=int, default=500)
+    parser.add_argument("--sampler", choices=("dynesty", "nautilus"), default="dynesty")
+    parser.add_argument("--nlive", type=int, help="default: 500, or 2000 with nautilus")
     parser.add_argument("--pool", type=int, default=min(8, os.cpu_count() or 1))
     args = parser.parse_args()
     unknown = [c for c in args.cases if c not in CASES]
@@ -147,7 +150,7 @@ def main():
     print(f"  {'case':<17} {'':<8} {'DESI DR2':<24} {'SERTAO':<26} difference/sigma")
     worst = 0.0
     for name in args.cases or CASES:
-        text, pull = summary(name, run(name, args.nlive, args.pool))
+        text, pull = summary(name, run(name, args.nlive, args.pool, args.sampler))
         worst = max(worst, pull)
         print(text, flush=True)
     print(f"\n  Largest difference: {worst:.2f} sigma")

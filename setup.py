@@ -25,6 +25,7 @@ setup(
         "pandas",
         "getdist",
         "dynesty>=3.0",
+        "nautilus-sampler>=1.0.6",
         "mpi4py",
         "numba",
         "h5py",

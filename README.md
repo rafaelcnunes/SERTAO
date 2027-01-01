@@ -5,7 +5,7 @@
   <img src="docs/logo.png" width="380">
 </p>
 
-SERTAO is a Python framework for Bayesian estimation of cosmological parameters from observational data. It uses nested sampling and is designed to be simple: the user describes the analysis in a YAML file and SERTAO handles everything else: likelihood evaluation, sampling, checkpointing, and output.
+SERTAO is a Python framework for Bayesian estimation of cosmological parameters from observational data. It uses nested sampling, with [dynesty](https://github.com/joshspeagle/dynesty) or [Nautilus](https://github.com/johannesulf/nautilus), and is designed to be simple: the user describes the analysis in a YAML file and SERTAO handles everything else: likelihood evaluation, sampling, checkpointing, and output.
 
 **📘 [User manual (PDF)](docs/Guia_SERTAO.pdf)**
 
@@ -23,6 +23,9 @@ python run.py configs/LCDM.yaml
 # The same run, shared by 8 processes
 python run.py configs/LCDM.yaml --pool 8
 
+# With the other sampler, Nautilus
+python run.py configs/LCDM.yaml --pool 8 --sampler nautilus
+
 # Verify that all likelihoods are working
 python test_likelihoods.py
 ```
@@ -33,12 +36,13 @@ python test_likelihoods.py
 
 - Python ≥ 3.9
 - numpy, scipy, matplotlib, pandas, h5py, dynesty ≥ 3.0, getdist, pyyaml
+- nautilus-sampler ≥ 1.0.6 (only used by `--sampler nautilus`)
 - mpi4py, with an MPI library in the system (only used by `mpirun`)
 - numba (optional: makes the scalar field ~5 times faster)
 - classy (optional: only for `HybridCosmology` and some validation tests)
 
 ```bash
-pip install numpy scipy matplotlib pandas h5py "dynesty>=3.0" getdist pyyaml mpi4py numba
+pip install numpy scipy matplotlib pandas h5py "dynesty>=3.0" "nautilus-sampler>=1.0.6" getdist pyyaml mpi4py numba
 ```
 
 ---
@@ -67,7 +71,7 @@ output: chains/                    # optional
 compress_sne: true                 # optional
 ```
 
-`method` is `rwalk` or `unif`. In a few dimensions `unif` needs ~3 times fewer likelihood evaluations; above ~8 parameters use `rwalk`.
+The sampler is explained [below](#choosing-the-sampler).
 
 `compress_sne` evaluates Pantheon+ and DES-Dovekie from the distances at 60 redshifts instead of the full covariance matrix, with an error below 0.005 in χ². It assumes that the distance modulus is smooth. At the end of a run SERTAO compares both at the best fit and warns if they differ; in that case set `compress_sne: false`.
 
@@ -90,13 +94,14 @@ Every analysis needs `H0`, `Omega_cdm`, `Omega_b`, `Omega_k`, `sum_m` (eV), `nu_
 | `Union3` | `Mcal` | `union3.yaml` |
 | `DES_Dovekie` | — | `des_dovekie.yaml` |
 
-Three options work with any model and dataset:
+Four options work with any model and dataset:
 
 | Option | In `params:` | Example in `configs/examples/` |
 |---|---|---|
 | Curvature | `Omega_k: [-0.3, 0.3]` | `curvature.yaml` |
 | Gaussian prior | `H0: {mean: 73.0, sigma: 1.0}`, with optional `min` and `max` | `gaussian_prior.yaml` |
 | Neutrino masses | `nu_masses:` `single`, `degenerate`, `normal` or `inverted` | `neutrino_ordering.yaml` |
+| Nautilus | `sampler: {name: nautilus}`, outside `params:` | `nautilus.yaml` |
 
 `single` is one massive and two massless neutrinos, `degenerate` three equal masses, and `normal` and `inverted` use the measured mass splittings, which require `sum_m` above 0.059 and 0.099 eV. Truncated priors are normalised, so log Z can be compared between analyses.
 
@@ -260,14 +265,15 @@ python run.py configs/LCDM.yaml --nlive 500            # more live points (highe
 python run.py configs/LCDM.yaml --output my_results/   # custom output directory
 python run.py configs/LCDM.yaml --no-resume            # start fresh (ignore checkpoint)
 python run.py configs/LCDM.yaml --pool 8               # 8 processes share one run
+python run.py configs/LCDM.yaml --sampler nautilus     # Nautilus instead of dynesty
 mpirun -np 4 python run.py configs/LCDM.yaml           # 4 independent runs
 ```
 
 `--pool` makes one run finish sooner. `mpirun` makes several complete runs with separate chains: it does not finish sooner, but tests convergence and reduces the error of log Z. The evidence and the best fit reported are those of all runs combined. Each process uses one BLAS thread unless `OMP_NUM_THREADS` is set.
 
-Runs are automatically resumed from the last checkpoint if interrupted. The number of processes may change when resuming with `--pool`. A checkpoint is only used by the analysis that created it: if the priors, datasets, `nlive`, `method`, model, data or code changed, the run stops and says what is different, without touching any file. Use `--no-resume` to start over, or a new `name` or `--output` to keep both.
+Runs are automatically resumed from the last checkpoint if interrupted. The number of processes may change when resuming with `--pool`. A checkpoint is only used by the analysis that created it: if the priors, datasets, sampler, `nlive`, `method`, model, data or code changed, the run stops and says what is different, without touching any file. Use `--no-resume` to start over, or a new `name` or `--output` to keep both.
 
-The terminal displays a live table updated every 30 seconds:
+With dynesty, the terminal displays a live table updated every 30 seconds:
 
 ```
   iter     H0  Omega_cdm  Omega_b  chi2_eff    logZ  DlogZ    calls
@@ -287,6 +293,7 @@ python test_likelihoods.py       # clean output
 python test_likelihoods.py -v    # verbose (shows values)
 python test_physics.py           # physics validation (CLASS tests skipped if classy is missing)
 python test_resume.py            # checkpoints
+python test_nautilus.py          # Nautilus: exact results, checkpoints and processes, ~5 min
 python test_config.py            # YAML configuration
 ```
 
@@ -314,6 +321,7 @@ Expected output:
 
 ```bash
 python validation/desi_dr2.py                  # Table V of arXiv:2503.14738, ~10 min
+python validation/desi_dr2.py --sampler nautilus
 python validation/w0wa_grid.py                 # w0waCDM on a grid, ~15 s
 python validation/cmb_acoustic.py              # CMB_PR4_ACT_SPT + DESI DR2 on a grid, ~10 s
 python validation/compare_cobaya.py PACKAGES   # needs cobaya and classy
@@ -341,7 +349,7 @@ Full documentation is available in the user manual:
 
 ## Citation
 
-If you use SERTAO, cite this repository (see [CITATION.cff](CITATION.cff)) and the papers of the data used.
+If you use SERTAO, cite this repository (see [CITATION.cff](CITATION.cff)), the paper of the sampler ([dynesty](https://arxiv.org/abs/1904.02180) or [Nautilus](https://arxiv.org/abs/2306.16923)) and the papers of the data used.
 
 ---
 

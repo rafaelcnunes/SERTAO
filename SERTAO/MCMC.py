@@ -1,7 +1,10 @@
 """
-Nested sampling engine for SERTAO, built on dynesty.
+Runs of SERTAO: sampler, checkpoints and chains.
 ----------------------------------
-During the run, a table is printed every print_interval seconds:
+The sampler is dynesty (in this file) or Nautilus (nautilus_run.py); their
+options are in samplers.py.
+
+With dynesty, a table is printed every print_interval seconds:
 
   iter     H0  Omega_cdm  Omega_b     M_B  chi2_eff     logZ  ΔlogZ    calls
   -----------------------------------------------------------------------
@@ -26,7 +29,11 @@ from datetime import datetime
 
 from dynesty.utils import merge_runs
 
+from SERTAO.nautilus_run import NautilusRun
 from SERTAO.priors import Gaussian, Prior, limits
+from SERTAO.samplers import (CHECKPOINTS, METHODS, CheckpointMismatch, Result,
+                             checkpoint_differences, effective_samples,
+                             sampler_options, some_points)
 
 
 # ================================================================
@@ -73,7 +80,7 @@ class _SERTAOLikelihood:
 
 class _Current:
     """
-    Likelihood and prior of this process. dynesty only sees _log_likelihood
+    Likelihood and prior of this process. The samplers only see _log_likelihood
     and _prior_transform, which are pickled by name: neither the checkpoints
     nor the messages to the workers carry the data.
     """
@@ -285,14 +292,6 @@ def save_getdist(samples, weights, loglikes, priors, derived=None,
 # Sampler and checkpoints
 # ================================================================
 
-# dynesty options of each sampling method. In a few dimensions unif needs ~3
-# times fewer evaluations than rwalk; its efficiency drops above ~8.
-METHODS = {
-    "rwalk": {"sample": "rwalk", "walks": 20},
-    "unif":  {"sample": "unif"},
-}
-
-
 def _new_sampler(likelihood, prior, nlive, method, pool=None, workers=1):
     _set_current(likelihood, prior)
     sampler = dynesty.NestedSampler(
@@ -313,48 +312,6 @@ def _new_sampler(likelihood, prior, nlive, method, pool=None, workers=1):
     return sampler
 
 
-class CheckpointMismatch(RuntimeError):
-    """The checkpoint cannot be continued by the requested analysis."""
-
-
-def _checkpoint_differences(sampler, likelihood, prior, nlive, dlogz, method):
-    """
-    Compare a restored sampler with the requested analysis.
-
-    Besides the declared settings, the stored log-likelihood of a few points
-    is recomputed with the current code. This also catches changes in H(z),
-    fixed parameters, data files or the library.
-    """
-    old = getattr(sampler, "sertao", None)
-    if old is None:
-        return ["it was created by an earlier version of SERTAO"]
-    if old["priors"] != prior.signature():       # points are not comparable
-        return [f"priors: {old['priors']} -> {prior.signature()}"]
-
-    diffs = []
-    new = likelihood._engine.datasets
-    if set(old["datasets"]) != set(new):
-        diffs.append(f"datasets: {old['datasets']} -> {new}")
-    if old["method"] != method:
-        diffs.append(f"method: {old['method']} -> {method}")
-    if sampler.nlive != nlive:
-        diffs.append(f"nlive: {sampler.nlive} -> {nlive}")
-    reached = old.get("dlogz", dlogz)
-    if sampler.added_live and dlogz < reached:
-        diffs.append(f"dlogz: the run is finished (dlogz = {reached}) "
-                     f"and cannot be refined to {dlogz}")
-
-    if not diffs:
-        for v, logl in _stored_points(sampler):
-            now = likelihood(v)
-            if not abs(now - logl) < 1e-4:
-                diffs.append(f"likelihood: logL = {logl:.4f} in the checkpoint, "
-                             f"{now:.4f} now, for the same parameters "
-                             "(model, fixed parameters, data or code changed)")
-                break
-    return diffs
-
-
 def _leftover_chains(output_dir, name, size):
     """Chain files <name>_<i>.txt with i > size."""
     pattern = re.compile(re.escape(name) + r"_(\d+)\.txt")
@@ -362,21 +319,87 @@ def _leftover_chains(output_dir, name, size):
     return [m.group(0) for m in found if m and int(m.group(1)) > size]
 
 
-def _stored_points(sampler, n=5):
-    """A few (parameters, logL) pairs spread over the run, best one included."""
-    v    = np.array(list(sampler.saved_run["v"]) + list(sampler.live_v))
-    logl = np.array(list(sampler.saved_run["logl"]) + list(sampler.live_logl))
-    good = np.flatnonzero(logl > -1e10)         # dynesty stores -inf as -1e300
-    good = good[np.argsort(logl[good])]
-    pick = good[np.unique(np.linspace(0, len(good) - 1, n).astype(int))] if len(good) else []
-    return [(v[i], float(logl[i])) for i in pick]
-
-
 def _combined_evidence(results):
     """(logZ, error) of independent runs merged into a single one."""
     if len(results) > 1:
         results = [merge_runs(results, print_progress=False)]
     return float(results[0].logz[-1]), float(results[0].logzerr[-1])
+
+
+class _DynestyRun:
+    """One run of dynesty. NautilusRun has the same interface."""
+
+    def __init__(self, log_likelihood, prior_transform, likelihood, prior, options):
+        self._likelihood, self._prior, self._options = likelihood, prior, options
+        self.sampler, self.finished = None, False
+        self.title     = f"Nested Sampling (dynesty, {options['method']})"
+        self.stop_text = f"ΔlogZ < {options['dlogz']}"
+        self.legend    = f"chi2_eff = -2 ln L  |  ΔlogZ stops at {options['dlogz']}"
+
+    def restore(self, path):
+        """Read a checkpoint. Returns its differences with this analysis, or []."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self.sampler = sampler = dynesty.NestedSampler.restore(path)
+        self.finished = sampler.added_live
+        old = getattr(sampler, "sertao", None)
+        if old is None:
+            return ["it was created by an earlier version of SERTAO"]
+        o = self._options
+        diffs = checkpoint_differences(
+            {**old, "nlive": sampler.nlive}, self._likelihood, self._prior,
+            {k: o[k] for k in ("method", "nlive")},
+            some_points(np.array(list(sampler.saved_run["v"]) + list(sampler.live_v)),
+                        np.array(list(sampler.saved_run["logl"]) + list(sampler.live_logl))))
+        reached = old.get("dlogz", o["dlogz"])
+        if sampler.added_live and o["dlogz"] < reached:
+            diffs.append(f"dlogz: the run is finished (dlogz = {reached}) "
+                         f"and cannot be refined to {o['dlogz']}")
+        return diffs
+
+    def run(self, path, workers=None, n_workers=1, out=None, interval=30.0):
+        """
+        Until the end, saving the state in `path`. The table is written in
+        `out`, which is not sys.stdout: it is suppressed.
+        """
+        o, resuming = self._options, self.sampler is not None
+        if not resuming:
+            self.sampler = _new_sampler(self._likelihood, self._prior, o["nlive"],
+                                        o["method"], workers, n_workers)
+        elif workers is not None:
+            self.sampler.pool, self.sampler.mapper = workers, workers.map
+        self.sampler.queue_size = n_workers
+        self.sampler.sertao["dlogz"] = o["dlogz"]
+        table = None
+        if out is not None:
+            table = _LiveMonitor(self.sampler, self._prior.names, o["nlive"], o["dlogz"],
+                                 real_stdout=out, print_interval=interval)
+            table.start()
+        with _suppress_stdout():
+            self.sampler.run_nested(dlogz=o["dlogz"], print_progress=False,
+                                    checkpoint_file=path, resume=resuming)
+        if table is not None:
+            table.stop()
+            table.print_final()                  # always show the last state
+
+    @property
+    def raw(self):
+        return self.sampler.results
+
+    def result(self):
+        res     = self.sampler.results
+        weights = np.exp(res.logwt - res.logz[-1])
+        return Result(samples=res.samples, weights=weights, loglikes=res.logl,
+                      logZ=float(res.logz[-1]), logZerr=float(res.logzerr[-1]),
+                      calls=int(np.sum(res.ncall)), n_eff=effective_samples(weights),
+                      niter=int(res.niter), dynesty=res)
+
+    @staticmethod
+    def combine(results):
+        return _combined_evidence([r.dynesty for r in results])
+
+
+_RUNS = {"dynesty": _DynestyRun, "nautilus": NautilusRun}
 
 
 # ================================================================
@@ -404,19 +427,23 @@ def run_mcmc(
     priors: dict,
     analysis_name: str = "LCDM",
     datasets=None,
-    nlive: int = 300,
-    dlogz: float = 0.1,
+    nlive: int = None,
+    dlogz: float = None,
     output_dir: str = "chains",
     resume: bool = True,
     pre_check=None,
     debug: bool = False,
     print_interval: float = 30.0,
     run_config=None,
-    method: str = "rwalk",
+    method: str = None,
     pool: int = 1,
+    sampler: str = "dynesty",
+    n_eff: float = None,
+    f_live: float = None,
+    discard_exploration: bool = None,
 ):
     """
-    Run a nested-sampling analysis and save GetDist chains.
+    Run an analysis and save GetDist chains.
 
     Parameters
     ----------
@@ -425,8 +452,9 @@ def run_mcmc(
     priors         : dict  {param: (min, max) or SERTAO.priors.Gaussian}
     analysis_name  : str
     datasets       : list[str], optional
-    nlive          : int   live points  (>=500 for publication)
-    dlogz          : float stopping delta log Z
+    nlive          : int   live points. Default 300 with dynesty (>= 500 for
+                     publication) and 2000 with nautilus
+    dlogz          : float dynesty: stopping delta log Z (default 0.1)
     output_dir     : str
     resume         : bool  continue from the checkpoint, if there is one.
                      Raises CheckpointMismatch if it cannot be read or was
@@ -435,8 +463,15 @@ def run_mcmc(
     debug          : bool  print rejection reasons
     print_interval : float  seconds between live-monitor rows (default 30)
     run_config     : str   text saved as <analysis_name>.config.yaml
-    method         : str   'rwalk' or 'unif', see METHODS
+    method         : str   dynesty: 'rwalk' (default) or 'unif', see METHODS
     pool           : int   processes sharing the evaluations of this run
+    sampler        : str   'dynesty' or 'nautilus', see samplers.py
+    n_eff          : float nautilus: effective samples of the posterior, at
+                     which the run stops (default 10000)
+    f_live         : float nautilus: fraction of the evidence in the live
+                     points at which the exploration stops (default 0.01)
+    discard_exploration : bool  nautilus: do not use the points of the
+                     exploration, which give a small bias (default True)
 
     Under MPI each rank makes an independent run, with its own chain file and
     checkpoint. The evidence and the best fit reported are those of all runs
@@ -446,7 +481,8 @@ def run_mcmc(
     -------
     dict  samples, weights, loglikes (+ln L), param_names, logZ, logZerr,
           results, chain_file, chain_id, rank. logZ and logZerr combine all
-          MPI ranks; the other entries belong to this rank.
+          MPI ranks; the other entries belong to this rank. results is that of
+          dynesty, or the nautilus.Sampler.
     """
 
     comm, rank, size = mpi_world()
@@ -462,32 +498,36 @@ def run_mcmc(
     # ── Setup ─────────────────────────────────────────────────────
     prior_transform = Prior(priors)
     param_names     = prior_transform.names
-    ndim            = len(param_names)
+    given   = {"nlive": nlive, "dlogz": dlogz, "method": method, "n_eff": n_eff,
+               "f_live": f_live, "discard_exploration": discard_exploration}
+    options = sampler_options({"name": sampler, **{k: v for k, v in given.items()
+                                                   if v is not None}}, len(param_names))
 
     os.makedirs(output_dir, exist_ok=True)
-    checkpoint_file = os.path.join(output_dir,
-                                   f"{analysis_name}_checkpoint_rank{rank}.pkl")
+    checkpoints = {k: os.path.join(output_dir, f"{analysis_name}_checkpoint_rank{rank}{ext}")
+                   for k, ext in CHECKPOINTS.items()}
+    checkpoint_file = checkpoints.pop(sampler)
     evidence_file   = os.path.join(output_dir, f"{analysis_name}_logZ.txt")
 
     likelihood = _SERTAOLikelihood(engine, priors, H_model, pre_check, debug)
 
     _set_current(likelihood, prior_transform)
 
-    # ── Restore or create sampler ─────────────────────────────────
-    resuming, sampler, diffs = False, None, []
+    run = _RUNS[sampler](_log_likelihood, _prior_transform, likelihood,
+                         prior_transform, options)
 
-    if resume and os.path.exists(checkpoint_file):
+    # ── Restore the checkpoint ────────────────────────────────────
+    resuming, diffs = False, []
+
+    others = {k: f for k, f in checkpoints.items() if os.path.exists(f)}
+    if resume and others:                        # the chains have the same names
+        diffs = [f"sampler: {k} -> {sampler}" for k in others]
+    elif resume and os.path.exists(checkpoint_file):
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                sampler = dynesty.NestedSampler.restore(checkpoint_file)
-            resuming = True
+            diffs, resuming = run.restore(checkpoint_file), True
         except Exception as exc:
             diffs = [f"{checkpoint_file} cannot be read "
                      f"({type(exc).__name__}: {exc})"]
-        else:
-            diffs = _checkpoint_differences(
-                sampler, likelihood, prior_transform, nlive, dlogz, method)
     if use_mpi:                                  # all ranks stop together
         diffs = [d for rank_diffs in comm.allgather(diffs) for d in rank_diffs]
     if diffs:
@@ -499,18 +539,14 @@ def run_mcmc(
               "the name or the output folder to keep both."
         )
 
-    finished = resuming and sampler.added_live
+    for f in others.values():
+        os.remove(f)
+    finished = run.finished
     workers  = None
     if pool > 1 and not finished:
         # spawn: safe with threads and MPI. The data is sent only once.
         workers = multiprocessing.get_context("spawn").Pool(
             pool, _set_current, (likelihood, prior_transform))
-    if not resuming:
-        sampler = _new_sampler(likelihood, prior_transform, nlive, method,
-                               workers, pool)
-    elif workers is not None:
-        sampler.pool, sampler.mapper = workers, workers.map
-    sampler.queue_size = pool
 
     if rank == 0 and run_config and not finished:
         with open(os.path.join(output_dir, f"{analysis_name}.config.yaml"), "w",
@@ -532,16 +568,15 @@ def run_mcmc(
                 print(f"               {name}: Gaussian prior, {prior}")
         if datasets:
             print(f"  Datasets   : {', '.join(datasets)}")
-        print(f"  Method     : Nested Sampling (dynesty, {method})")
-        print(f"  Live pts   : {nlive}   |   stop ΔlogZ < {dlogz}")
+        print(f"  Method     : {run.title}")
+        print(f"  Live pts   : {options['nlive']}   |   stop {run.stop_text}")
         runs = "1 run" if size == 1 else f"{size} independent runs"
         print(f"  Processes  : {runs}" + (f", {pool} workers each" if pool > 1 and size > 1
                                           else f", {pool} workers" if pool > 1 else ""))
         print(f"  Checkpoint : {status}")
         print(f"  Output     : {output_dir}/")
         print(sep)
-        print(f"  Rows every {print_interval:.0f} s  "
-              f"|  chi2_eff = -2 ln L  |  ΔlogZ stops at {dlogz}")
+        print(f"  Rows every {print_interval:.0f} s  |  {run.legend}")
         leftover = _leftover_chains(output_dir, analysis_name, size)
         if leftover:
             print(f"  WARNING    : {', '.join(leftover)} left by an earlier run with "
@@ -550,52 +585,26 @@ def run_mcmc(
         print()
         sys.stdout.flush()
 
-    # ── Start monitor BEFORE entering suppress context ────────────
-    monitor = None
-    if rank == 0 and not finished:
-        monitor = _LiveMonitor(
-            sampler=sampler,
-            param_names=param_names,
-            nlive=nlive,
-            dlogz=dlogz,
-            real_stdout=real_stdout,   # captured above, before any redirect
-            print_interval=print_interval,
-        )
-        monitor.start()
-
-    # ── Run (stdout suppressed so dynesty is silent) ──────────────
+    # ── Run ───────────────────────────────────────────────────────
     t0 = datetime.now()
 
     if not finished:
-        sampler.sertao["dlogz"] = dlogz
         try:
-            with _suppress_stdout():
-                sampler.run_nested(
-                    dlogz=dlogz,
-                    print_progress=False,
-                    checkpoint_file=checkpoint_file,
-                    resume=resuming,
-                )
+            run.run(checkpoint_file, workers, pool,
+                    real_stdout if rank == 0 else None, print_interval)
         finally:
             if workers is not None:
                 workers.terminate()
                 workers.join()
 
-    if rank == 0 and monitor is not None:
-        monitor.stop()
-        monitor.print_final()   # always show last state after run
-
     elapsed = datetime.now() - t0
 
     # ── Results ───────────────────────────────────────────────────
-    res      = sampler.results
-    samples  = res.samples
-    loglikes = res.logl
-    weights  = np.exp(res.logwt - res.logz[-1])
+    res = run.result()
 
     chain_file = save_getdist(
-        samples=samples, weights=weights, loglikes=loglikes,
-        priors=priors, derived=engine.derived(samples, priors, H_model),
+        samples=res.samples, weights=res.weights, loglikes=res.loglikes,
+        priors=priors, derived=engine.derived(res.samples, priors, H_model),
         root_name=analysis_name,
         chain_id=chain_id, output_dir=output_dir,
     )
@@ -604,26 +613,25 @@ def run_mcmc(
     all_res = comm.gather(res) if use_mpi else [res]
     evidence = None
     if rank == 0:
-        evidence = _combined_evidence(all_res)
+        evidence = run.combine(all_res)
         with open(evidence_file, "w") as f:
-            f.write("# Bayesian evidence — Nested Sampling (dynesty)\n")
+            f.write(f"# Bayesian evidence — {run.title}\n")
             f.write(f"logZ   = {evidence[0]:.6f}\n")
             f.write(f"sigmaZ = {evidence[1]:.6f}\n")
             if use_mpi:
                 f.write(f"# from {size} independent runs:\n")
                 for i, r in enumerate(all_res, 1):
-                    f.write(f"# chain {i} : {r.logz[-1]:.6f} ± {r.logzerr[-1]:.6f}\n")
+                    f.write(f"# chain {i} : {r.logZ:.6f} ± {r.logZerr:.6f}\n")
     if use_mpi:
         evidence = comm.bcast(evidence)
     logZ, logZerr = evidence
 
     # ── Summary ───────────────────────────────────────────────────
     if rank == 0:
-        best   = max(all_res, key=lambda r: np.max(r.logl))
-        ibest  = int(np.argmax(best.logl))
+        best   = max(all_res, key=lambda r: np.max(r.loglikes))
+        ibest  = int(np.argmax(best.loglikes))
         p_best = best.samples[ibest]
-        chi2   = -2.0 * float(best.logl[ibest])
-        calls  = sum(int(np.sum(r.ncall)) for r in all_res)
+        chi2   = -2.0 * float(best.loglikes[ibest])
         sne    = engine.sne_compression_error(p_best, priors, H_model)
 
         sep = "=" * 65
@@ -634,10 +642,12 @@ def run_mcmc(
         print(f"  log Z      : {logZ:.4f} ± {logZerr:.4f}"
               + (f"   ({size} runs combined)" if use_mpi else ""))
         if use_mpi:
-            each = ", ".join(f"{r.logz[-1]:.3f}" for r in all_res)
-            print(f"               {each}   (± {np.mean([r.logzerr[-1] for r in all_res]):.3f} each)")
-        print(f"  Iterations : {sum(r.niter for r in all_res):,}")
-        print(f"  Calls      : {calls:,}")
+            each = ", ".join(f"{r.logZ:.3f}" for r in all_res)
+            print(f"               {each}   (± {np.mean([r.logZerr for r in all_res]):.3f} each)")
+        if res.niter is not None:
+            print(f"  Iterations : {sum(r.niter for r in all_res):,}")
+        print(f"  Calls      : {sum(r.calls for r in all_res):,}")
+        print(f"  Samples    : {sum(r.n_eff for r in all_res):,.0f} effective")
         print()
         print("  Best-fit parameters  (max log L point):")
         for name, val in zip(param_names, p_best):
@@ -656,13 +666,13 @@ def run_mcmc(
         print(sep)
 
     return {
-        "samples":     samples,
-        "weights":     weights,
-        "loglikes":    loglikes,
+        "samples":     res.samples,
+        "weights":     res.weights,
+        "loglikes":    res.loglikes,
         "param_names": param_names,
         "logZ":        logZ,
         "logZerr":     logZerr,
-        "results":     res,
+        "results":     run.raw,
         "chain_file":  chain_file,
         "chain_id":    chain_id,
         "rank":        rank,

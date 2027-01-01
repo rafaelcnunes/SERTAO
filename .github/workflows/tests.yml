@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.9", "3.13"]
-        suite: [test_likelihoods, test_physics, test_config, test_resume]
+        suite: [test_likelihoods, test_physics, test_config, test_resume, test_nautilus]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

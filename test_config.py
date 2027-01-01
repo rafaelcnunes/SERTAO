@@ -94,18 +94,41 @@ def test_interval_is_sampled_and_number_is_fixed():
     assert c.priors == {"H0": (60.0, 80.0), "Omega_b": (0.03, 0.07)}
     assert c.fixed == {"Omega_cdm": 0.26, "Omega_k": 0.0, "sum_m": 0.06,
                        "nu_masses": "single", "Neff": 3.044}
-    assert (c.nlive, c.dlogz, c.output) == (40, 1.0, "chains")
+    assert c.sampler == {"name": "dynesty", "nlive": 40, "dlogz": 1.0, "method": "rwalk"}
+    assert c.output == "chains"
 
 
 def test_sampler_and_output_are_optional_and_can_be_overridden():
     text = BASE.split("sampler:")[0]
     c = _load(text)
-    assert (c.nlive, c.dlogz, c.output) == (300, 0.1, "chains")
-    assert c.method == "rwalk"
+    assert c.sampler == {"name": "dynesty", "nlive": 300, "dlogz": 0.1, "method": "rwalk"}
+    assert c.output == "chains"
     c = _load(_replace("nlive: 40", "nlive: 40, method: unif"))
-    assert c.method == "unif" and "method: unif" in c.to_yaml()
+    assert c.sampler["method"] == "unif" and "method: unif" in c.to_yaml()
     c = _load(BASE + "output: here/\n", nlive=77, dlogz=0.5, output="there")
-    assert (c.nlive, c.dlogz, c.output) == (77, 0.5, "there")
+    assert (c.sampler["nlive"], c.sampler["dlogz"], c.output) == (77, 0.5, "there")
+
+
+def test_sampler_can_be_chosen():
+    """In the file or in the command line, which does not mix their options."""
+    nautilus = _replace("{nlive: 40, dlogz: 1}", "{name: nautilus, nlive: 500, n_eff: 3e3}")
+    c = _load(nautilus)
+    assert c.sampler == {"name": "nautilus", "nlive": 500, "n_eff": 3000, "f_live": 0.01,
+                         "discard_exploration": True} and not c.notes
+    assert _load(c.to_yaml()).sampler == c.sampler
+    c = _load(nautilus, sampler="nautilus", nlive=600)        # the one of the file
+    assert (c.sampler["nlive"], c.sampler["n_eff"]) == (600, 3000) and not c.notes
+    c = _load(BASE, sampler="nautilus", n_eff=2000)
+    assert (c.sampler["nlive"], c.sampler["n_eff"]) == (2000, 2000)
+    assert len(c.notes) == 1 and "options of dynesty" in c.notes[0]
+    c = _load(nautilus, sampler="dynesty")
+    assert c.sampler == {"name": "dynesty", "nlive": 300, "dlogz": 0.1, "method": "rwalk"}
+    assert not _load(BASE.split("sampler:")[0], sampler="nautilus").notes
+    _refused(_replace("nlive: 40", "name: nautilos"), "nautilos", "nautilus")
+    _refused(_replace("nlive: 40", "name: nautilus, nlive: 400"), "dlogz", "dynesty")
+    _refused(_replace("nlive: 40, dlogz: 1", "name: nautilus, n_eff: 3.044"), "neutrinos")
+    one = nautilus.replace("[0.03, 0.07]", "0.05")
+    _refused(one, "2 sampled parameters")
 
 
 def test_scientific_notation_is_a_number():

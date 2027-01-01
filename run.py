@@ -6,6 +6,7 @@ Usage
     python run.py configs/LCDM.yaml
     python run.py configs/examples/pantheon_plus.yaml --nlive 500
     python run.py configs/LCDM.yaml --pool 8       # one run, 8 processes: faster
+    python run.py configs/LCDM.yaml --sampler nautilus --pool 8
     mpirun -np 4 python run.py configs/LCDM.yaml   # 4 independent runs
     python run.py --model LCDM          # same as configs/LCDM.yaml
 
@@ -15,7 +16,9 @@ dataset. The configuration used is saved with the chains.
 
 Arguments
 ---------
---nlive, --dlogz, --output   Replace the values of the file
+--sampler NAME   dynesty or nautilus. If it is not the one of the file, its
+              options are the defaults
+--nlive, --dlogz, --n-eff, --output   Replace the values of the file
 --pool N      Share the likelihood evaluations of the run among N processes
 --no-resume   Start fresh even if a checkpoint exists. A checkpoint created by
               a different configuration is refused unless this is given.
@@ -54,8 +57,12 @@ def main():
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("config", nargs="?", help="YAML file, e.g. configs/LCDM.yaml")
     what.add_argument("--model", help="Shortcut for configs/<MODEL>.yaml")
+    parser.add_argument("--sampler", choices=("dynesty", "nautilus"),
+                        help="Sampler of this run (default: the one of the file)")
     parser.add_argument("--nlive", type=int, help="Number of live points")
-    parser.add_argument("--dlogz", type=float, help="Stopping Δ log Z")
+    parser.add_argument("--dlogz", type=float, help="dynesty: stopping Δ log Z")
+    parser.add_argument("--n-eff", type=float,
+                        help="nautilus: effective samples of the posterior")
     parser.add_argument("--output", help="Output directory for chains")
     parser.add_argument("--pool", type=int, default=1, metavar="N",
                         help="Processes sharing one run (default: 1)")
@@ -78,8 +85,9 @@ def main():
         sys.exit(f"\n  [SERTAO] {message}" if rank == 0 else 1)
 
     try:
-        cfg = load_config(config_path(args.config, args.model),
-                          nlive=args.nlive, dlogz=args.dlogz, output=args.output)
+        cfg = load_config(config_path(args.config, args.model), sampler=args.sampler,
+                          nlive=args.nlive, dlogz=args.dlogz, n_eff=args.n_eff,
+                          output=args.output)
     except ConfigError as exc:
         stop(exc)
     if rank == 0:
@@ -94,6 +102,7 @@ def main():
         compress_sne=cfg.compress_sne,
     )
 
+    options = dict(cfg.sampler)
     try:
         run_mcmc(
             engine        = engine,
@@ -101,15 +110,14 @@ def main():
             priors        = cfg.priors,
             analysis_name = cfg.name,
             datasets      = cfg.datasets,
-            nlive         = cfg.nlive,
-            dlogz         = cfg.dlogz,
             output_dir    = cfg.output,
-            method        = cfg.method,
+            sampler       = options.pop("name"),
             pool          = args.pool,
             resume        = not args.no_resume,
             pre_check     = getattr(model, "pre_check", None),
             debug         = args.debug,
             run_config    = cfg.to_yaml(),
+            **options,
         )
     except CheckpointMismatch as exc:
         stop(f"Not resuming: {exc}")
