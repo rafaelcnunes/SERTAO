@@ -31,8 +31,8 @@ cosmo = GenericCosmology(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "..", "data")
 
-data_file = os.path.join(DATA_DIR, "HzTable_MM_BC03.txt")
-cov_file  = os.path.join(DATA_DIR, "cov_cc_MM_BC03.txt")
+data_file = os.path.join(DATA_DIR, "CC", "HzTable_MM_BC03.txt")
+cov_file  = os.path.join(DATA_DIR, "CC", "cov_cc_MM_BC03.txt")
 
 if not os.path.exists(data_file):
     raise FileNotFoundError(f"Data file not found: {data_file}")

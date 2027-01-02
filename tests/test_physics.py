@@ -8,8 +8,8 @@ results.
 
 Run
 ---
-    python test_physics.py
-    python -m pytest test_physics.py
+    python tests/test_physics.py
+    python -m pytest tests/test_physics.py
 """
 
 import os
@@ -21,7 +21,7 @@ import numpy as np
 from scipy.integrate import quad, solve_ivp
 from scipy.optimize import minimize
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 sys.path.insert(0, ROOT)
 
@@ -1025,8 +1025,8 @@ def test_scf_growth_and_cosmology_wrapper():
 
 def _pantheon():
     import pandas as pd
-    t = pd.read_csv(os.path.join(DATA, "Pantheon+SH0ES.dat"), sep=r"\s+")
-    C = np.fromfile(os.path.join(DATA, "Pantheon+SH0ES_STAT+SYS.cov"), sep=" ")
+    t = pd.read_csv(os.path.join(DATA, "Pantheon_plus", "Pantheon+SH0ES.dat"), sep=r"\s+")
+    C = np.fromfile(os.path.join(DATA, "Pantheon_plus", "Pantheon+SH0ES_STAT+SYS.cov"), sep=" ")
     return t, C[1:].reshape(len(t), len(t))
 
 

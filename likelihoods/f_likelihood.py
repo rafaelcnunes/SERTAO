@@ -12,7 +12,7 @@ class fFastLikelihood:
         # -------------------------------------------------
         # File path
         # -------------------------------------------------
-        data_file = os.path.join(data_dir, "f.txt")
+        data_file = os.path.join(data_dir, "growth", "f.txt")
 
         # -------------------------------------------------
         # Load data

@@ -35,7 +35,7 @@ cosmo = GenericCosmology(
 # Load DES-Dovekie data
 # ============================================================
 
-DATA_DIR = os.path.join(BASE_DIR, "..", "data")
+DATA_DIR = os.path.join(BASE_DIR, "..", "data", "DES_Dovekie")
 
 data_file = os.path.join(DATA_DIR, "DES-Dovekie_HD.csv")
 cov_file  = os.path.join(DATA_DIR, "DES-Dovekie_STAT_SYS.npz")
@@ -46,7 +46,7 @@ if not os.path.exists(cov_file):
 if not os.path.exists(data_file):
     raise FileNotFoundError(
         f"Data file not found: {data_file}\n"
-        f"Place DES-Dovekie_HD.csv in the data/ directory."
+        f"Place DES-Dovekie_HD.csv in the data/DES_Dovekie/ directory."
     )
 
 # Load Hubble diagram

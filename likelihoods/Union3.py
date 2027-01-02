@@ -20,8 +20,8 @@ class Union3Likelihood:
     
     def _load_data_files(self):
         """Load Union3 data files"""
-        data_file = os.path.join(self.data_dir, 'lcparam_full.txt')
-        cov_file = os.path.join(self.data_dir, 'mag_covmat.txt')
+        data_file = os.path.join(self.data_dir, 'Union3', 'lcparam_full.txt')
+        cov_file = os.path.join(self.data_dir, 'Union3', 'mag_covmat.txt')
 
         self.data = pd.read_csv(data_file, sep=r'\s+', comment='#', header=None)
         

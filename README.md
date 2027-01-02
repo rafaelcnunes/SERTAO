@@ -27,7 +27,7 @@ python run.py configs/LCDM.yaml --pool 8
 python run.py configs/LCDM.yaml --pool 8 --sampler nautilus
 
 # Verify that all likelihoods are working
-python test_likelihoods.py
+python tests/test_likelihoods.py
 ```
 
 ---
@@ -230,10 +230,6 @@ The amplitude of the potential is fixed by H(z=0) = H0, so it is not a free para
 ```
 SERTAO/
 ├── run.py                    # Entry point — runs any model
-├── test_likelihoods.py       # Likelihood test suite
-├── test_physics.py           # Validation against CLASS, exact solutions and published results
-├── test_resume.py            # Checkpoint / resume tests
-├── test_config.py            # YAML configuration tests
 │
 ├── configs/                  # One YAML per model
 │   └── examples/             # One YAML per dataset and per option
@@ -255,10 +251,20 @@ SERTAO/
 │   ├── scalar_field.py
 │   └── hybrid_cosmology.py
 │
+├── likelihoods/              # Likelihood functions
+├── data/                     # Observational data, one folder per dataset
+│
+├── tests/                    # Automated tests
+│   ├── test_likelihoods.py   # every likelihood
+│   ├── test_physics.py       # against CLASS, exact solutions and published results
+│   ├── test_config.py        # YAML files
+│   ├── test_resume.py        # checkpoints
+│   └── test_nautilus.py      # the sampler Nautilus
+│
+├── validation/               # Comparison with published results and with Cobaya + CLASS
+├── plot_examples/            # Example figures: chains, distances and data
+├── docs/                     # Manual
 ├── CITATION.cff              # How to cite the code
-├── validation/               # Comparison with DESI DR2 and with Cobaya + CLASS
-├── likelihoods/              # Likelihood functions 
-├── data/                     # Observational data files
 └── chains/                   # Output chains (auto-created)
 ```
 
@@ -319,13 +325,15 @@ With dynesty, the terminal displays a live table updated every 30 seconds:
 Run the full test suite to verify that all likelihoods are working correctly:
 
 ```bash
-python test_likelihoods.py       # clean output
-python test_likelihoods.py -v    # verbose (shows values)
-python test_physics.py           # physics validation (CLASS tests skipped if classy is missing)
-python test_resume.py            # checkpoints
-python test_nautilus.py          # Nautilus: exact results, checkpoints and processes, ~5 min
-python test_config.py            # YAML configuration
+python tests/test_likelihoods.py       # clean output
+python tests/test_likelihoods.py -v    # verbose (shows values)
+python tests/test_physics.py           # physics validation (CLASS tests skipped if classy is missing)
+python tests/test_resume.py            # checkpoints
+python tests/test_nautilus.py          # Nautilus: exact results, checkpoints and processes, ~5 min
+python tests/test_config.py            # YAML configuration
 ```
+
+or all of them with `python -m pytest tests`.
 
 Expected output:
 

@@ -2,7 +2,7 @@
 Diagnostic plots for the SERTAO neutrinos module.
 
 Saves nu_phase_space.png and nu_background.png in the current directory.
-The numerical validation is in test_physics.py.
+The numerical validation is in tests/test_physics.py.
 """
 
 import os

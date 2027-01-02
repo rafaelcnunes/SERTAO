@@ -17,32 +17,15 @@ the real data files from the SERTAO data/ directory when available.
 
 Run
 ---
-    python test_likelihoods.py               # from the SERTAO root dir
-    python test_likelihoods.py -v            # verbose
+    python tests/test_likelihoods.py               # from the SERTAO root dir
+    python tests/test_likelihoods.py -v            # verbose
 """
 
 import sys
 import os
 import numpy as np
 
-# ── Locate SERTAO root automatically ─────────────────────────────
-# The script can live anywhere; it walks up from its location to find
-# the directory that contains both 'likelihoods/' and 'data/'.
-def _find_sertao_root():
-    here = os.path.dirname(os.path.abspath(__file__))
-    for candidate in [here, os.path.dirname(here)]:
-        if (os.path.isdir(os.path.join(candidate, "likelihoods")) and
-                os.path.isdir(os.path.join(candidate, "data"))):
-            return candidate
-    # Fallback: try common SERTAO project structure
-    for candidate in [here, os.path.dirname(here)]:
-        sub = os.path.join(candidate, "SERTAO")
-        if (os.path.isdir(os.path.join(sub, "likelihoods")) and
-                os.path.isdir(os.path.join(sub, "data"))):
-            return sub
-    return here
-
-SERTAO_ROOT = _find_sertao_root()
+SERTAO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SERTAO_ROOT)
 sys.path.insert(0, os.path.join(SERTAO_ROOT, "SERTAO"))  # for engine/cosmology
 
@@ -250,7 +233,7 @@ def test_bao_desi_rd_sensitivity(release):
 # ================================================================
 
 def test_bao_2d_fiducial():
-    if not os.path.exists(os.path.join(DATA_DIR, "bao_t_on_data.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "BAO_2D", "bao_t_on_data.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.BAO_2D import BAOAngular
     bao = BAOAngular(DATA_DIR)
@@ -262,7 +245,7 @@ def test_bao_2d_fiducial():
     return f"logL={logL:.4f}, n_data={n}"
 
 def test_bao_2d_sensitivity():
-    if not os.path.exists(os.path.join(DATA_DIR, "bao_t_on_data.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "BAO_2D", "bao_t_on_data.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.BAO_2D import BAOAngular
     bao = BAOAngular(DATA_DIR)
@@ -277,7 +260,7 @@ def test_bao_2d_sensitivity():
 # ================================================================
 
 def test_cc_fiducial():
-    if not os.path.exists(os.path.join(DATA_DIR, "HzTable_MM_BC03.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "CC", "HzTable_MM_BC03.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.CC import CC
     cc = CC(DATA_DIR)
@@ -288,7 +271,7 @@ def test_cc_fiducial():
     return f"logL={logL:.4f}, n_data={cc.n_data}"
 
 def test_cc_sensitivity():
-    if not os.path.exists(os.path.join(DATA_DIR, "HzTable_MM_BC03.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "CC", "HzTable_MM_BC03.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.CC import CC
     cc = CC(DATA_DIR)
@@ -303,7 +286,7 @@ def test_cc_sensitivity():
 # ================================================================
 
 def test_rsd_fiducial():
-    if not os.path.exists(os.path.join(DATA_DIR, "RSD.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "growth", "RSD.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.rsd_likelihood import RSDFastLikelihood
     rsd = RSDFastLikelihood(DATA_DIR)
@@ -314,7 +297,7 @@ def test_rsd_fiducial():
     return f"logL={logL:.4f}, n_data={rsd.n_data}"
 
 def test_rsd_sensitivity():
-    if not os.path.exists(os.path.join(DATA_DIR, "RSD.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "growth", "RSD.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.rsd_likelihood import RSDFastLikelihood
     rsd = RSDFastLikelihood(DATA_DIR)
@@ -325,7 +308,7 @@ def test_rsd_sensitivity():
 
 def test_rsd_fsigma8_range():
     """fsigma8 values should be in [0.2, 0.7] for reasonable cosmologies."""
-    if not os.path.exists(os.path.join(DATA_DIR, "RSD.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "growth", "RSD.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.rsd_likelihood import RSDFastLikelihood
     rsd = RSDFastLikelihood(DATA_DIR)
@@ -340,7 +323,7 @@ def test_rsd_fsigma8_range():
 # ================================================================
 
 def test_f_fiducial():
-    if not os.path.exists(os.path.join(DATA_DIR, "f.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "growth", "f.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.f_likelihood import fFastLikelihood
     fl = fFastLikelihood(DATA_DIR)
@@ -351,7 +334,7 @@ def test_f_fiducial():
     return f"logL={logL:.4f}, n_data={fl.n_data}"
 
 def test_f_sensitivity():
-    if not os.path.exists(os.path.join(DATA_DIR, "f.txt")):
+    if not os.path.exists(os.path.join(DATA_DIR, "growth", "f.txt")):
         raise FileNotFoundError("data file missing")
     from likelihoods.f_likelihood import fFastLikelihood
     fl = fFastLikelihood(DATA_DIR)
@@ -451,8 +434,8 @@ def test_union3_sensitivity():
 
 def test_dovekie_fiducial():
     """DES-Dovekie loads and returns a finite logL at Planck cosmology."""
-    if not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_HD.csv")) or \
-       not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_STAT_SYS.npz")):
+    if not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_HD.csv")) or \
+       not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_STAT_SYS.npz")):
         raise FileNotFoundError("DES-Dovekie data files missing")
     from likelihoods.DES_Dovekie import DESDovekieLikelihood
     dov = DESDovekieLikelihood(DATA_DIR)
@@ -468,8 +451,8 @@ def test_dovekie_fiducial():
 
 def test_dovekie_m_independence():
     """Goliath marginalization makes logL independent of M."""
-    if not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_HD.csv")) or \
-       not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_STAT_SYS.npz")):
+    if not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_HD.csv")) or \
+       not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_STAT_SYS.npz")):
         raise FileNotFoundError("DES-Dovekie data files missing")
     from likelihoods.DES_Dovekie import DESDovekieLikelihood
     dov = DESDovekieLikelihood(DATA_DIR)
@@ -485,8 +468,8 @@ def test_dovekie_m_independence():
 
 def test_dovekie_sensitivity():
     """logL worsens for a bad cosmology."""
-    if not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_HD.csv")) or \
-       not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_STAT_SYS.npz")):
+    if not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_HD.csv")) or \
+       not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_STAT_SYS.npz")):
         raise FileNotFoundError("DES-Dovekie data files missing")
     from likelihoods.DES_Dovekie import DESDovekieLikelihood
     dov = DESDovekieLikelihood(DATA_DIR)
@@ -498,8 +481,8 @@ def test_dovekie_sensitivity():
 
 def test_dovekie_mu_formula():
     """mu = 5*log10((1+zHEL)*DM) + 25 — not (c/H0)*DM."""
-    if not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_HD.csv")) or \
-       not os.path.exists(os.path.join(DATA_DIR, "DES-Dovekie_STAT_SYS.npz")):
+    if not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_HD.csv")) or \
+       not os.path.exists(os.path.join(DATA_DIR, "DES_Dovekie", "DES-Dovekie_STAT_SYS.npz")):
         raise FileNotFoundError("DES-Dovekie data files missing")
     from likelihoods.DES_Dovekie import DESDovekieLikelihood
     dov  = DESDovekieLikelihood(DATA_DIR)

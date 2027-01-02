@@ -7,6 +7,9 @@ dist/
 .pytest_cache/
 .ipynb_checkpoints/
 
+# Output of the runs
+chains/
+
 # Sampler state: large, and only useful to resume a run on this computer
 *_checkpoint_rank*.pkl
 *_checkpoint_rank*.h5

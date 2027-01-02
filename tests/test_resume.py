@@ -6,8 +6,8 @@ priors, data, model and sampler settings.
 
 Run
 ---
-    python test_resume.py
-    python -m pytest test_resume.py
+    python tests/test_resume.py
+    python -m pytest tests/test_resume.py
 """
 
 import contextlib
@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import dynesty
 import numpy as np
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from SERTAO import MCMC

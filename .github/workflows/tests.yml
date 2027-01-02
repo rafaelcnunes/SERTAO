@@ -26,6 +26,6 @@ jobs:
           cache: pip
           cache-dependency-path: setup.py
       - run: pip install -e .
-      - run: python ${{ matrix.suite }}.py
+      - run: python tests/${{ matrix.suite }}.py
         env:
           OMP_NUM_THREADS: 1

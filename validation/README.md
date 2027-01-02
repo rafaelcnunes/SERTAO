@@ -64,7 +64,7 @@ Priors of the paper: uniform in Ωm, h·r_d, Ωk, w0 and wa, with w0 + wa < 0. H
 | `examples/rsd` | 4 | −22.49 ± 0.19 | −22.499 ± 0.010 | 0.02σ |
 | `examples/fs_desi` | 4 | −24.40 ± 0.18 | −24.320 ± 0.010 | 0.05σ |
 
-The effective samples of one run were 2,300 to 2,700 with dynesty and 10,000 with Nautilus, which took 1.2 to 1.9 times longer. The largest difference in log Z, in `scalar_field_run`, is a fluctuation of dynesty: four more runs gave −15.85 ± 0.09 together, and two of Nautilus −15.820 ± 0.007. `test_nautilus.py` compares the evidence and the posterior of Nautilus with exact values.
+The effective samples of one run were 2,300 to 2,700 with dynesty and 10,000 with Nautilus, which took 1.2 to 1.9 times longer. The largest difference in log Z, in `scalar_field_run`, is a fluctuation of dynesty: four more runs gave −15.85 ± 0.09 together, and two of Nautilus −15.820 ± 0.007. `tests/test_nautilus.py` compares the evidence and the posterior of Nautilus with exact values.
 
 ## Acoustic priors of the CMB
 

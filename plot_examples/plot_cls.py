@@ -2,7 +2,7 @@
 Angular power spectra for CMB lensing × galaxy clustering using the Limber approximation.
 
 Run this file directly to produce diagnostic plots:
-    python cls.py
+    python plot_examples/plot_cls.py
 """
 
 import numpy as np

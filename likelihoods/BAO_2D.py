@@ -12,8 +12,8 @@ class BAOAngular:
         # File paths
         # -------------------------------------------------
         
-        data_file = os.path.join(data_dir, "bao_t_on_data.txt")
-        cov_file  = os.path.join(data_dir, "cov_matrix_BAOT.txt")
+        data_file = os.path.join(data_dir, "BAO_2D", "bao_t_on_data.txt")
+        cov_file  = os.path.join(data_dir, "BAO_2D", "cov_matrix_BAOT.txt")
 
         # -------------------------------------------------
         # Load data

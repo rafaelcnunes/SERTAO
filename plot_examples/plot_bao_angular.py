@@ -34,7 +34,7 @@ cosmo = GenericCosmology(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "..", "data")
 
-data_file = os.path.join(DATA_DIR, "bao_t_on_data.txt")
+data_file = os.path.join(DATA_DIR, "BAO_2D", "bao_t_on_data.txt")
 
 if not os.path.exists(data_file):
     raise FileNotFoundError(f"Data file not found: {data_file}")

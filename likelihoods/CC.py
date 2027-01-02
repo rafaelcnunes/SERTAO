@@ -12,8 +12,8 @@ class CC:
     """
 
     def __init__(self, data_dir="data"):
-        data_file = os.path.join(data_dir, "HzTable_MM_BC03.txt")
-        cov_file  = os.path.join(data_dir, "cov_cc_MM_BC03.txt")
+        data_file = os.path.join(data_dir, "CC", "HzTable_MM_BC03.txt")
+        cov_file  = os.path.join(data_dir, "CC", "cov_cc_MM_BC03.txt")
 
         # ── Load data ─────────────────────────────────────────
         data = np.loadtxt(data_file, comments='#')

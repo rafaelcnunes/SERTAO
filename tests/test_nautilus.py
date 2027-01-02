@@ -4,8 +4,8 @@ processes, and the choice of the sampler.
 
 Run
 ---
-    python test_nautilus.py
-    python -m pytest test_nautilus.py
+    python tests/test_nautilus.py
+    python -m pytest tests/test_nautilus.py
 """
 
 import contextlib
@@ -22,7 +22,7 @@ for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from SERTAO import MCMC
@@ -358,12 +358,12 @@ def test_failure_while_saving_keeps_the_previous_checkpoint():
 
 def test_killed_process_can_always_be_resumed():
     """SIGKILL at any time, with a checkpoint written after each batch."""
-    code = ("import sys; sys.path.insert(0, {root!r}); import test_nautilus as t; "
+    code = ("import sys; sys.path.insert(0, {tests!r}); import test_nautilus as t; "
             "t.NautilusRun.SAVE = 0.0; t.NautilusRun.STEP = 0.005; t._run({out!r})")
     with tempfile.TemporaryDirectory() as out:
         path, calls = os.path.join(out, CHECKPOINT), []
         for wait in (0.5, 0.91, 1.37, 1.13):
-            p = subprocess.Popen([sys.executable, "-c", code.format(root=ROOT, out=out)],
+            p = subprocess.Popen([sys.executable, "-c", code.format(tests=os.path.dirname(os.path.abspath(__file__)), out=out)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             old, limit = os.path.getmtime(path) if calls else 0, time.time() + 60
             while p.poll() is None and time.time() < limit and not (

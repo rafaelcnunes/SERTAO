@@ -3,8 +3,8 @@ Tests for the YAML run configuration (SERTAO.config, run.py, configs/).
 
 Run
 ---
-    python test_config.py
-    python -m pytest test_config.py
+    python tests/test_config.py
+    python -m pytest tests/test_config.py
 """
 
 import contextlib
@@ -16,7 +16,7 @@ import tempfile
 
 import numpy as np
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import run

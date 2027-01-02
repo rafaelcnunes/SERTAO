@@ -32,7 +32,8 @@ class PantheonPlusLikelihood:
     CALIBRATORS = False
 
     def __init__(self, data_dir='.', use_sys_cov=True, z_min=0.01, compress=True):
-        table = pd.read_csv(os.path.join(data_dir, 'Pantheon+SH0ES.dat'), sep=r'\s+')
+        folder = os.path.join(data_dir, 'Pantheon_plus')
+        table = pd.read_csv(os.path.join(folder, 'Pantheon+SH0ES.dat'), sep=r'\s+')
         calibrator = table['IS_CALIBRATOR'].to_numpy(bool) & self.CALIBRATORS
         mask       = (table['zHD'].to_numpy(float) > z_min) | calibrator
 
@@ -45,7 +46,7 @@ class PantheonPlusLikelihood:
         self.n_sne            = len(table)
 
         name  = 'STAT+SYS' if use_sys_cov else 'STATONLY'
-        cov   = np.fromfile(os.path.join(data_dir, f'Pantheon+SH0ES_{name}.cov'), sep=' ')
+        cov   = np.fromfile(os.path.join(folder, f'Pantheon+SH0ES_{name}.cov'), sep=' ')
         n     = int(cov[0])
         if n != len(mask) or cov.size != n * n + 1:
             raise ValueError(f"Pantheon+ covariance: {cov.size - 1} elements "

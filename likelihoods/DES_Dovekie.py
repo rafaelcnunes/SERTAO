@@ -5,8 +5,8 @@
 #
 # Sample: ~1820 SNe Ia (1623 DES + 197 low-z), 0.025 < z < 1.14
 #
-# Data files (in data/)
-# ----------------------
+# Data files (in data/DES_Dovekie/)
+# ----------------------------------
 # DES-Dovekie_HD.csv          — Hubble diagram (zHD, zHEL, MU)
 # DES-Dovekie_STAT_SYS.npz   — inverse covariance (stat + sys)
 # -----------------------------------------------------
@@ -38,7 +38,7 @@ class DESDovekieLikelihood:
     """
 
     def __init__(self, data_dir='.', z_min=0.0, compress=True):
-        self.data_dir = data_dir
+        self.data_dir = os.path.join(data_dir, 'DES_Dovekie')
         self.z_min    = z_min
         self.compress = compress
         self._load_and_preprocess()

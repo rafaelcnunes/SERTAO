@@ -15,7 +15,7 @@ class RSDFastLikelihood:
         # -------------------------------------------------
         # File path
         # -------------------------------------------------
-        data_file = os.path.join(data_dir, "RSD.txt")
+        data_file = os.path.join(data_dir, "growth", "RSD.txt")
 
         # -------------------------------------------------
         # Load data
